@@ -34,6 +34,7 @@ EFFECT_SHADER_FILES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "brush_strokes": ("brush_strokes", "brush_strokes.vert", ("sobelTangent()", "gustSway()", "bristleQuad()", "painterShade()", "cameraTurn()")),
     "bouquet_kokina": ("bouquet", "bouquet_flower.frag", ("wrapPaper()", "greenery()", "flowerDome()", "tieBow()", "cameraTurn()")),
     "glass_smoke": ("glass_smoke", "glass_body.frag", ("silkSmoke()", "sobelCrystal()", "causticLight()", "glassSparks()", "hdrBloom()")),
+    "ascii_bloom": ("ascii_3d", "ascii_post.frag", ("stemGrow()", "petalBloom()", "asciiAtlas()", "phosphorTrail()", "cameraTour()")),
     "text_cloud": ("text_cloud", "text_cloud.frag", ("fontAtlas()", "tightPack()", "pixelSample()", "depthWave()", "hdrBloom()")),
     "pixel_streaks": ("pixel_streaks", "pixel_streaks_base.frag", ("pixelSort()", "scanlineMod()", "anamorphicRay()", "depthRelief()", "hdrBloom()")),
     "multi_morph": ("multi_morph", "multi_morph.vert", ("snoise3D()", "curlNoise()", "spatialSort()", "morphTimeline()", "audioFFT()")),

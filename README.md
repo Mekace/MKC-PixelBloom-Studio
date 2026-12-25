@@ -20,7 +20,7 @@
 
 ## ✨ Features
 
-### 🎨 8 Real-Time GPU Effects
+### 🎨 9 Real-Time GPU Effects
 | Effect | Description |
 | :--- | :--- |
 | **Particle Wind** | 2.5D depth-mapped particle cloud with organic wind, breathing motion, and cursor repulsion. |
@@ -31,6 +31,7 @@
 | **Brush & Feather Strokes** | Painterly GPU stroke ribbons and delicate feather-like particle trails. |
 | **3D Bouquet Generator** | Samples your flower image into a full 3D procedural bouquet with curved petals, kraft paper cone, tissue wrap, foliage, and satin ribbon. |
 | **Glass Shimmer & Silk Smoke** | Frosted glass glow body paired with floating silk-smoke light sparks. |
+| **3D ASCII Bloom & Art** | Real-time 3D blooming ASCII flower garden (growing stems, foliage, 6-tier petals, camera tour, phosphor trails & glowing pollen) plus 3D depth-lit ASCII relief for any uploaded image. |
 
 ### 🎬 Studio Capabilities
 - **5 Cinematic Intro Modes:** Switchable entrance animations with instant replay (`R`).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from effects.ascii_bloom import AsciiBloomEffect
 from effects.base_effect import BaseEffect, ParamSpec, RenderState
 from effects.bouquet_kokina import BouquetEffect
 from effects.brush_strokes import BrushStrokesEffect
@@ -18,6 +19,7 @@ EFFECT_CLASSES: tuple[type[BaseEffect], ...] = (
     BrushStrokesEffect,
     BouquetEffect,
     GlassSmokeEffect,
+    AsciiBloomEffect,
     TextCloudEffect,
     PixelStreaksEffect,
     MultiImageMorphEffect,
@@ -46,6 +48,7 @@ __all__ = [
     "BrushStrokesEffect",
     "BouquetEffect",
     "GlassSmokeEffect",
+    "AsciiBloomEffect",
     "TextCloudEffect",
     "PixelStreaksEffect",
     "MultiImageMorphEffect",
