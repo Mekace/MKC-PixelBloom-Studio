@@ -1,0 +1,27 @@
+# Python & Virtual Environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.directory
+.vscode/
+.idea/
+
+# Exported Media / Temp Outputs
+*.mp4
+*.gif
+*.webp
+*.wav
+*.mp3
+
+# Internal / Local Notes & Logs
+memory.md
+*.log
+scratch/

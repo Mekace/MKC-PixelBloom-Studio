@@ -1,0 +1,14 @@
+# PixelBloom Studio — Faz 1 Bağımlılıkları
+PySide6>=6.7.0
+moderngl>=5.11.0
+numpy>=1.26.0
+opencv-python-headless>=4.10.0
+Pillow>=10.3.0
+rembg[cpu]>=2.0.59
+onnxruntime>=1.18.0
+imageio[ffmpeg]>=2.34.0
+imageio-ffmpeg>=0.5.1
+
+# Faz 3 (Ses Tepkisi) için eklenecek:
+# librosa>=0.10.2
+# soundfile>=0.12.1
