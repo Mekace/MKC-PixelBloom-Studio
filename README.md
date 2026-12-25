@@ -7,7 +7,8 @@
     <img src="https://img.shields.io/badge/Python-3.12+-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12+" />
     <img src="https://img.shields.io/badge/PySide6-Qt6-41CD52?style=for-the-badge&logo=qt&logoColor=white" alt="PySide6" />
     <img src="https://img.shields.io/badge/ModernGL-OpenGL%203.3%20Core-CC5500?style=for-the-badge&logo=opengl&logoColor=white" alt="ModernGL" />
-    <img src="https://img.shields.io/badge/GLSL-330%20Core-F27A2E?style=for-the-badge" alt="GLSL 330" />
+    <img src="https://img.shields.io/badge/GLSL-330%20Core-F27A2E?style=for-the-badge&logo=opengl&logoColor=white" alt="GLSL 330" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-CC%20BY--NC%204.0-lightgrey?style=for-the-badge" alt="CC BY-NC 4.0" /></a>
   </p>
 
   <p>
@@ -106,6 +107,15 @@ MKC-PixelBloom-Studio/
 ├── ui/                         # PySide6 dark-themed studio UI (Space Black / Burnt Orange)
 └── presets/                    # User-saved .json presets
 ```
+
+---
+
+## 📄 License
+
+This project is licensed under the **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** license — see the [LICENSE](LICENSE) file for details.
+
+- **Allowed:** Personal, educational, and non-commercial use, modification, and sharing with attribution.
+- **Not Allowed:** Commercial use without prior written permission from the author.
 
 ---
 
