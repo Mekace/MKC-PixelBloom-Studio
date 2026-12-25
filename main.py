@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QSurfaceFormat
+from PySide6.QtGui import QIcon, QSurfaceFormat
 from PySide6.QtWidgets import QApplication
 
 from ui.main_window import MainWindow
@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(args)
     app.setApplicationName("MKC's PixelBloom Studio")
     app.setOrganizationName("MKC")
+    logo_path = Path(__file__).resolve().parent / "MKCsPixelBloomStudiosLogo.jpeg"
+    if logo_path.is_file():
+        app.setWindowIcon(QIcon(str(logo_path)))
     app.setStyleSheet(DARK_STYLESHEET)
 
     initial_image: str | None = None

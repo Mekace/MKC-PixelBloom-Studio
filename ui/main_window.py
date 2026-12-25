@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -45,6 +45,9 @@ class MainWindow(QMainWindow):
     def __init__(self, initial_image: Optional[str] = None) -> None:
         super().__init__()
         self.setWindowTitle("MKC's PixelBloom Studio — Generative Particle Art")
+        self._logo_path = Path(__file__).resolve().parent.parent / "MKCsPixelBloomStudiosLogo.jpeg"
+        if self._logo_path.is_file():
+            self.setWindowIcon(QIcon(str(self._logo_path)))
         self.resize(1460, 880)
         self.setMinimumSize(1120, 680)
         self.setAcceptDrops(True)
@@ -105,7 +108,20 @@ class MainWindow(QMainWindow):
         top_lay.setContentsMargins(12, 8, 12, 8)
         top_lay.setSpacing(7)
 
-        brand = QLabel("✦ MKC's PixelBloom Studio")
+        if self._logo_path.is_file():
+            logo_lbl = QLabel()
+            pix = QPixmap(str(self._logo_path)).scaled(
+                34,
+                34,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            logo_lbl.setPixmap(pix)
+            logo_lbl.setFixedSize(34, 34)
+            logo_lbl.setStyleSheet("border-radius: 6px; border: 1px solid #2A2E3B;")
+            top_lay.addWidget(logo_lbl)
+
+        brand = QLabel("MKC's PixelBloom Studio")
         brand.setObjectName("AppTitle")
         top_lay.addWidget(brand)
 
