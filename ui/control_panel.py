@@ -213,7 +213,8 @@ class ControlPanel(QWidget):
         self._root_layout.addWidget(mode_lbl)
 
         self._bg_mode_combo = QComboBox()
-        self._bg_mode_combo.addItem("Parlaklık Eşiği (Hızlı)", BackgroundMode.BRIGHTNESS.value)
+        self._bg_mode_combo.addItem("Akıllı Özne Ayırma (Önerilen)", BackgroundMode.SMART_SUBJECT.value)
+        self._bg_mode_combo.addItem("Parlaklık Eşiği (Manuel)", BackgroundMode.BRIGHTNESS.value)
         self._bg_mode_combo.addItem("Otomatik (AI - rembg)", BackgroundMode.AI_REMBG.value)
         self._bg_mode_combo.currentIndexChanged.connect(self._on_bg_mode_changed)
         self._root_layout.addWidget(self._bg_mode_combo)
@@ -228,6 +229,7 @@ class ControlPanel(QWidget):
             tooltip="Bu parlaklık değerinin altındaki koyu arka plan pikselleri filtrelenir.",
         )
         self._threshold_slider.value_changed.connect(self._schedule_reprocess)
+        self._threshold_slider.setVisible(False)
         self._root_layout.addWidget(self._threshold_slider)
 
         self._density_slider = LabeledSlider(

@@ -166,24 +166,60 @@ void main() {
     float lum;
 
     if (uColorMode == 1) {
-        // Starry Night: swirling Prussian/Cobalt sky + warm golden Van Gogh stars & crescent glow
-        float eddyGlow = smoothstep(0.85, 2.25, speed);
-        // Glowing golden spiral star orbs at select vortex centers!
-        float starOrbs = exp(-dot(cellCenter - vec2(0.84, 0.78), cellCenter - vec2(0.84, 0.78)) * 95.0) * 1.45
-                       + exp(-dot(cellCenter - vec2(0.26, 0.72), cellCenter - vec2(0.26, 0.72)) * 130.0) * 1.15
-                       + exp(-dot(cellCenter - vec2(0.62, 0.66), cellCenter - vec2(0.62, 0.66)) * 110.0) * 0.95;
-        float starField = pow(max(0.0, vnoise(advP * 8.5 + vec2(0.2, 0.5)) - 0.48) * 2.1, 2.2);
-        vec3 deepNight = vec3(0.025, 0.08, 0.34);
-        vec3 cobalt = vec3(0.09, 0.34, 0.92);
-        vec3 skyCyan = vec3(0.30, 0.70, 0.98);
-        vec3 vanGoghGold = vec3(1.00, 0.84, 0.24);
+        // Van Gogh Starry Night composition (02_starry_hero.jpg!):
+        // Dark cypress flame-tree on left + rolling village hills at bottom + dramatic swirling sky rivers + moon & stars!
+        vec2 p = cellCenter;
 
-        float skyTone = clamp(0.26 + 0.48 * strandRibbon + 0.34 * imgLum + 0.24 * brushWave, 0.0, 1.0);
-        col = mix(deepNight, cobalt, smoothstep(0.05, 0.52, skyTone));
-        col = mix(col, skyCyan, smoothstep(0.48, 0.86, skyTone) * 0.75);
-        float goldMask = clamp(starOrbs + starField * 0.78 + smoothstep(0.55, 0.90, imgLum) * 0.85 + eddyGlow * 0.32 * brushWave, 0.0, 1.0);
-        col = mix(col, vanGoghGold, goldMask);
-        lum = clamp((0.24 + 0.62 * skyTone + goldMask * 0.42 + uAudioMid * 0.14) * reveal, 0.05, 1.0);
+        // 1. Sculptural dark rolling hills & quiet village silhouette at bottom (y < 0.24)
+        float hillH = 0.17 + 0.055 * sin(p.x * 5.2 + 0.8) + 0.03 * cos(p.x * 11.0);
+        float inHill = smoothstep(hillH + 0.015, hillH - 0.015, p.y);
+        // Tiny warm glowing village cottage windows nestled in the dark hills
+        float winCell = hash21(floor(p * vec2(52.0, 42.0)));
+        float windowGlow = inHill * step(p.y, hillH - 0.03) * step(0.955, winCell) * (0.7 + 0.3 * sin(uTime * 2.5 + winCell * 60.0));
+
+        // 2. Iconic dark flame-shaped Cypress tree rising tall on the left (x ~ 0.14..0.24, y up to 0.88)
+        float cyX = 0.18 + 0.03 * sin(p.y * 10.5 - 0.5) + 0.015 * sin(p.y * 23.0);
+        float cyWidth = 0.088 * pow(max(1.0 - p.y / 0.90, 0.0), 0.78) * (0.78 + 0.22 * sin(p.y * 18.0));
+        float inCypress = smoothstep(cyWidth + 0.015, cyWidth - 0.010, abs(p.x - cyX)) * step(p.y, 0.90);
+
+        // 3. Dramatic sweeping double S-wave wind river across the middle sky (high contrast with dark valleys!)
+        float riverY = 0.54 + 0.10 * sin(p.x * 7.2 - 0.8) + 0.04 * cos(p.x * 14.0 + t * 0.25);
+        float riverDist = abs(p.y - riverY);
+        float riverBand = exp(-riverDist * riverDist * 55.0) * (0.45 + 0.55 * pow(0.5 + 0.5 * sin((p.y - riverY) * 65.0 + brushWave * 3.0), 1.6));
+
+        // 4. Radiant golden crescent moon (upper-right) + glowing spiral stars
+        vec2 moonP = p - vec2(0.84, 0.80);
+        float moonOuter = exp(-dot(moonP, moonP) * 140.0);
+        float moonCut = exp(-dot(moonP - vec2(-0.028, 0.018), moonP - vec2(-0.028, 0.018)) * 220.0);
+        float crescent = clamp(moonOuter * 1.65 - moonCut * 0.95, 0.0, 1.4);
+        float moonHalo = exp(-dot(moonP, moonP) * 28.0) * (0.55 + 0.45 * sin(length(moonP) * 58.0 - t * 2.0));
+
+        float stars = exp(-dot(p - vec2(0.32, 0.78), p - vec2(0.32, 0.78)) * 180.0) * 1.25
+                    + exp(-dot(p - vec2(0.56, 0.74), p - vec2(0.56, 0.74)) * 145.0) * 1.15
+                    + exp(-dot(p - vec2(0.46, 0.86), p - vec2(0.46, 0.86)) * 240.0) * 0.95
+                    + exp(-dot(p - vec2(0.68, 0.56), p - vec2(0.68, 0.56)) * 200.0) * 0.90;
+
+        vec3 deepIndigo = vec3(0.02, 0.05, 0.22);
+        vec3 cobalt = vec3(0.08, 0.30, 0.88);
+        vec3 cyanCream = vec3(0.48, 0.78, 1.00);
+        vec3 vanGoghGold = vec3(1.00, 0.86, 0.28);
+        vec3 cypressCol = vec3(0.03, 0.08, 0.06);
+
+        float skyCurrent = clamp(0.18 + 0.48 * strandRibbon * (0.4 + 0.6 * brushWave) + riverBand * 0.85, 0.0, 1.0);
+        col = mix(deepIndigo, cobalt, smoothstep(0.10, 0.52, skyCurrent));
+        col = mix(col, cyanCream, smoothstep(0.52, 0.92, skyCurrent) * 0.82);
+
+        float goldAmt = clamp(crescent + moonHalo * 0.72 + stars + riverBand * 0.28 * brushWave, 0.0, 1.0);
+        col = mix(col, vanGoghGold, goldAmt);
+
+        // Apply hills & cypress foreground silhouette with subtle glowing warm windows
+        float fgMask = max(inHill, inCypress);
+        vec3 fgCol = mix(vec3(0.02, 0.05, 0.14), cypressCol, inCypress) * (0.45 + 0.55 * strandRibbon) + vec3(1.00, 0.78, 0.28) * windowGlow * 1.5;
+        col = mix(col, fgCol, fgMask);
+
+        float skyLum = 0.14 + 0.58 * skyCurrent + goldAmt * 0.46;
+        float fgLum = 0.10 + 0.16 * inHill + windowGlow * 0.85;
+        lum = clamp(mix(skyLum, fgLum, fgMask) * (1.0 + uAudioMid * 0.15) * reveal, 0.04, 1.0);
     } else if (uColorMode == 2) {
         // Burnt Orange & Mellow Gold Swirling Embers
         float tone = clamp(0.18 + imgLum * 0.85 + 0.30 * strandRibbon * brushWave, 0.0, 1.0);

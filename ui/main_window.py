@@ -414,7 +414,12 @@ class MainWindow(QMainWindow):
 
         filename = Path(image.source_path).name
         ow, oh = image.original_size
-        mode_str = "AI (rembg)" if image.bg_mode == BackgroundMode.AI_REMBG else f"Parlaklık ({image.brightness_threshold:.2f})"
+        if image.bg_mode == BackgroundMode.AI_REMBG:
+            mode_str = "AI (rembg)"
+        elif image.bg_mode == BackgroundMode.SMART_SUBJECT:
+            mode_str = "Akıllı Özne"
+        else:
+            mode_str = f"Parlaklık ({image.brightness_threshold:.2f})"
         pts_str = f"{image.point_count:,}".replace(",", ".")
 
         self._control_panel.set_status_text(f"{filename} • {mode_str} • {pts_str} nokta")
@@ -540,11 +545,10 @@ class MainWindow(QMainWindow):
                 self._viewport.update()
 
         # 3. Arka plan ve örnekleme ayarlarını uygula
-        bg_mode = (
-            BackgroundMode.AI_REMBG
-            if preset.bg_mode == BackgroundMode.AI_REMBG.value
-            else BackgroundMode.BRIGHTNESS
-        )
+        try:
+            bg_mode = BackgroundMode(preset.bg_mode)
+        except ValueError:
+            bg_mode = BackgroundMode.SMART_SUBJECT
         self._control_panel.set_image_controls(
             bg_mode, preset.brightness_threshold, preset.point_count
         )

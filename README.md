@@ -42,7 +42,8 @@
 - **5 Cinematic Intro Modes:** Switchable entrance animations with instant replay (`R`).
 - **Real-Time HDR Bloom:** 2-stage bright-pass + Gaussian Ping-Pong FBO bloom with additive blending.
 - **Audio-Reactive Engine:** Load `.mp3` / `.wav` tracks for real-time FFT Bass/Mid/Treble shader reactivity — synchronized in both live preview and AAC-muxed MP4 export.
-- **Smart Background Removal:** Fast luminance threshold slider or 1-click AI segmentation (`rembg`) running asynchronously in a `QThread`.
+- **Smart Background Removal & Single-Flower Isolation:** 3 modes — fast **Smart Subject** (auto screenshot-bar trim + GrabCut/adaptive background cleanup), manual luminance threshold, or 1-click AI segmentation (`rembg` in `QThread`), plus automatic single-bloom extraction so multi-flower photos never stamp cluttered duplicates into bouquets.
+- **Diamond-Code Mosaic, Velvet Shimmer & God-Ray Engine:** Shared GPU post-pass transforming solid sculpted 3D meshes into micro-code diamond tiles, glittering velvet shimmer, or silky 3D lighting with warm volumetric sunbeams and drifting pixel-petals.
 - **Interactive 2.5D Camera:** Smooth mouse orbit, scroll zoom, cursor particle repulsion, and **Auto-Sway** pendulum camera mode.
 - **Code / Terminal Overlay:** Optional live-typing GLSL code & terminal frame overlay included directly in exports.
 - **Deterministic High-Res Export:** Offscreen FBO rendering for **PNG**, **MP4** (H.264 + AAC), **Optimized 2-Pass GIF** (WhatsApp/social friendly), and **Animated WebP** across `9:16 Reels`, `1:1 Square`, `16:9 Landscape`, or free aspect ratios.

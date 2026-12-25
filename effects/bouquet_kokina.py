@@ -272,31 +272,19 @@ class BouquetEffect(BaseEffect):
         spread: float,
         rng: np.random.Generator,
     ) -> np.ndarray:
-        """Yüklenen çiçeği yüksek çözünürlüklü 3B bombeli çiçek kartları halinde buket kubbesine dizer."""
-        u0, v0, u1, v1, crop_aspect, radial_soft = BouquetEffect._extract_flower_crop_uv(image)
+        """Yüklenen fotoğraftan TEKİL çiçek başlarını ayrıştırıp 3B bombeli çiçekler halinde bukete dizer."""
+        from core.image_processor import ImageProcessor
+
+        crops = ImageProcessor.extract_single_flower_crops(image, max_crops=4)
         depth_arr = image.depth_map.astype(np.float32) / 255.0
         dh, dw = depth_arr.shape
 
         segs = 14
         ls = np.linspace(-1.0, 1.0, segs + 1, dtype=np.float32)
         gx, gy = np.meshgrid(ls, ls)
-        # En-boy oranı korunmuş yerel çiçek düzlemi
-        hw = crop_aspect if crop_aspect < 1.0 else 1.0
-        hh = (1.0 / crop_aspect) if crop_aspect > 1.0 else 1.0
-
-        lx = gx * hw
-        ly = gy * hh
-        # Görsel UV'leri ve derinlik haritasından gerçek 3B yaprak kabartması
-        img_u = u0 + (gx * 0.5 + 0.5) * (u1 - u0)
-        img_v = v0 + (gy * 0.5 + 0.5) * (v1 - v0)
-        px = np.clip((img_u * (dw - 1)).astype(np.int32), 0, dw - 1)
-        py = np.clip(((1.0 - img_v) * (dh - 1)).astype(np.int32), 0, dh - 1)
-        d_grid = depth_arr[py, px]
-        # Konveks çiçek kubbesi + gerçek derinlik haritası kabartması
         r2 = gx * gx + gy * gy
-        lz = (d_grid - 0.45) * 0.22 + 0.14 * np.exp(-r2 * 1.6)
 
-        # Grid üçgen indeksleri
+        # Grid üçgen indeksleri (tüm çiçek slotları paylaşır)
         idx_a, idx_b, idx_c = [], [], []
         stride = segs + 1
         for y in range(segs):
@@ -311,17 +299,33 @@ class BouquetEffect(BaseEffect):
                 idx_b.extend([i1, i3])
                 idx_c.extend([i2, i2])
         tri_idx = np.column_stack([idx_a, idx_b, idx_c]).ravel()
-
-        base_pos = np.column_stack([lx.ravel(), ly.ravel(), lz.ravel()]).astype(np.float32)[tri_idx]
-        base_img_uv = np.column_stack([img_u.ravel(), img_v.ravel()]).astype(np.float32)[tri_idx]
         base_loc_uv = np.column_stack([gx.ravel(), gy.ravel()]).astype(np.float32)[tri_idx]
-        n_v = base_pos.shape[0]
+
+        # Her ayrıştırılmış tekil çiçek başı için hazır 3B kubbe geometrisi
+        crop_geoms: list[tuple[np.ndarray, np.ndarray, float]] = []
+        for u0, v0, u1, v1, crop_aspect, radial_soft in crops:
+            hw = crop_aspect if crop_aspect < 1.0 else 1.0
+            hh = (1.0 / crop_aspect) if crop_aspect > 1.0 else 1.0
+            lx = gx * hw
+            ly = gy * hh
+            img_u = u0 + (gx * 0.5 + 0.5) * (u1 - u0)
+            img_v = v0 + (gy * 0.5 + 0.5) * (v1 - v0)
+            px = np.clip((img_u * (dw - 1)).astype(np.int32), 0, dw - 1)
+            py = np.clip(((1.0 - img_v) * (dh - 1)).astype(np.int32), 0, dh - 1)
+            d_grid = depth_arr[py, px]
+            lz = (d_grid - 0.45) * 0.22 + 0.14 * np.exp(-r2 * 1.6)
+            b_pos = np.column_stack([lx.ravel(), ly.ravel(), lz.ravel()]).astype(np.float32)[tri_idx]
+            b_uv = np.column_stack([img_u.ravel(), img_v.ravel()]).astype(np.float32)[tri_idx]
+            crop_geoms.append((b_pos, b_uv, radial_soft))
 
         golden_angle = 2.39996323
         base_scale = (0.31 if flower_count <= 5 else (0.27 if flower_count <= 9 else 0.235)) * (0.88 + 0.18 * spread)
 
         all_verts = []
+        n_crops = len(crop_geoms)
         for i in range(flower_count):
+            base_pos, base_img_uv, radial_soft = crop_geoms[i % n_crops]
+            n_v = base_pos.shape[0]
             if i == 0:
                 # Merkez odak çiçeği (net, önde ve görkemli)
                 fx, fy, fz = 0.0, 0.22, 0.17
@@ -345,7 +349,6 @@ class BouquetEffect(BaseEffect):
             rot = _rot_matrix(yaw, pitch, roll)
             w_pos = (base_pos * sc) @ rot.T + np.array([fx, fy, fz], dtype=np.float32)
 
-            # (n_v, 11): aPos(3) aImgUv(2) aLocalUv(2) aShadeSoft(2) aRandom(4) -> 13 floats
             v_arr = np.empty((n_v, 13), dtype=np.float32)
             v_arr[:, 0:3] = w_pos
             v_arr[:, 3:5] = base_img_uv
