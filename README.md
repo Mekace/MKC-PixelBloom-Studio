@@ -20,18 +20,23 @@
 
 ## ✨ Features
 
-### 🎨 9 Real-Time GPU Effects
+### 🎨 14 Real-Time GPU Effects
 | Effect | Description |
 | :--- | :--- |
 | **Particle Wind** | 2.5D depth-mapped particle cloud with organic wind, breathing motion, and cursor repulsion. |
 | **Diamond Glow** | Luminous 4-point diamond/star grid layered with fBm smoke & light waves. |
+| **Brush & Feather Strokes** | Painterly GPU stroke ribbons and delicate feather-like particle trails. |
+| **3D Bouquet Generator** | Samples your flower image into a full 3D procedural bouquet with curved petals, kraft paper cone, tissue wrap, foliage, and satin ribbon. |
+| **3D Particle Bouquet & Butterfly** | 130K+ volumetric shaded 3D point-cloud bouquet of Stargazer lilies, spiral roses, folded paper wrap, ribbon bow, 360° turntable, and an animated flapping 3D Morpho butterfly. |
+| **3D Blooming Tulip Bouquet** | GPU-morphed volumetric 3D tulips blooming smoothly from closed buds to flared veined cups with glistening dewdrops, inner stamens, and arching foliage. |
+| **Luminous Silk Threads & Flowers** | Sculpted 3D ruffled blossoms (or your uploaded image) woven with hundreds of undulating additive HDR silk light-strands and floating sparks. |
+| **Glass Shimmer & Silk Smoke** | Frosted glass glow body paired with floating silk-smoke light sparks. |
+| **3D ASCII Bloom & Art** | Real-time 3D blooming ASCII flower garden (stems, leaves, 6-tier petals, camera tour, phosphor trails & pollen), Dual-Light Breathing ASCII Photo, and 3D depth-lit ASCII relief. |
+| **Swirling ASCII Flow** | Van Gogh / Starry Night style multi-vortex curl flow-field painted with angle-oriented directional ASCII brushstrokes. |
+| **Ember Burn ASCII Reveal** | Sealed ASCII parchment burns away with molten fBm fire fronts and rising ember sparks to reveal your artwork (with optional ASCII Heart / Neon Frame mask). |
 | **Text Cloud** | 2.5D typography cloud using a proportional GPU font atlas — supports custom text or 100+ language presets. |
 | **Pixel Streaks** | 2-layer GPU pixel sorting & anamorphic light filaments driven by luminance thresholds. |
 | **Multi-Image Morph** | Smooth particle morphing between 2–5 images with 3D Simplex + Curl Noise and a timeline scrubber. |
-| **Brush & Feather Strokes** | Painterly GPU stroke ribbons and delicate feather-like particle trails. |
-| **3D Bouquet Generator** | Samples your flower image into a full 3D procedural bouquet with curved petals, kraft paper cone, tissue wrap, foliage, and satin ribbon. |
-| **Glass Shimmer & Silk Smoke** | Frosted glass glow body paired with floating silk-smoke light sparks. |
-| **3D ASCII Bloom & Art** | Real-time 3D blooming ASCII flower garden (growing stems, foliage, 6-tier petals, camera tour, phosphor trails & glowing pollen) plus 3D depth-lit ASCII relief for any uploaded image. |
 
 ### 🎬 Studio Capabilities
 - **5 Cinematic Intro Modes:** Switchable entrance animations with instant replay (`R`).

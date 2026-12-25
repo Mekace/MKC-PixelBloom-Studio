@@ -10,6 +10,7 @@ uniform vec2 uWorldHalfSize;
 uniform float uTime;
 uniform float uIntro;
 uniform int uIntroMode;
+uniform int uBreathMode;
 uniform float uBloomSpeed;
 uniform float uDepthScale;
 uniform vec3 uMouseWorld;
@@ -51,9 +52,24 @@ void main() {
     vec2 xy = (aUV * 2.0 - 1.0) * uWorldHalfSize;
     float t = uTime * (0.75 + uBloomSpeed * 0.55);
 
+    if (uBreathMode == 1) {
+        // Video #1 (ascii.verse): slow hypnotic radial breathing swell + gentle upper-body tilt
+        float br = 0.5 - 0.5 * cos(t * 1.15);
+        float sc = 1.0 + (0.026 + uAudioBass * 0.03) * br;
+        vec2 pivot = vec2(0.0, -uWorldHalfSize.y * 0.10);
+        vec2 rel = (xy - pivot) * sc;
+        // Subtle tilt on upper part of subject as it inhales
+        float upper = smoothstep(0.28, 0.88, aUV.y);
+        float ang = -0.026 * br * upper;
+        float ca = cos(ang), sa = sin(ang);
+        rel = vec2(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
+        xy = pivot + rel;
+    }
+
     // Sculpted 3D depth relief + organic breathing wave
     float waveZ = sin(xy.x * 3.4 + t * 1.15) * cos(xy.y * 3.0 - t * 0.90) * 0.055 * (0.5 + uDepthScale * 0.5);
-    float z = (depth - 0.35) * uDepthScale * 0.65 * reveal + waveZ * tex.a;
+    float depthFactor = (uBreathMode == 1) ? 0.22 : 0.65;
+    float z = (depth - 0.35) * uDepthScale * depthFactor * reveal + waveZ * tex.a * (uBreathMode == 1 ? 0.35 : 1.0);
     z += uAudioBass * 0.12 * depth;
 
     vec3 pos = vec3(xy, z);

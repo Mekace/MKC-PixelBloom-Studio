@@ -3,23 +3,33 @@
 from __future__ import annotations
 
 from effects.ascii_bloom import AsciiBloomEffect
+from effects.ascii_burn import AsciiBurnRevealEffect
+from effects.ascii_swirl import AsciiSwirlEffect
 from effects.base_effect import BaseEffect, ParamSpec, RenderState
 from effects.bouquet_kokina import BouquetEffect
 from effects.brush_strokes import BrushStrokesEffect
 from effects.diamond_glow import DiamondGlowEffect
 from effects.glass_smoke import GlassSmokeEffect
+from effects.luminous_threads import LuminousThreadsEffect
 from effects.multi_morph import MultiImageMorphEffect
+from effects.particle_bouquet import ParticleBouquetEffect
 from effects.particle_wind import ParticleWindEffect
 from effects.pixel_streaks import PixelStreaksEffect
 from effects.text_cloud import TextCloudEffect
+from effects.tulip_bloom import TulipBloomEffect
 
 EFFECT_CLASSES: tuple[type[BaseEffect], ...] = (
     ParticleWindEffect,
     DiamondGlowEffect,
     BrushStrokesEffect,
     BouquetEffect,
+    ParticleBouquetEffect,
+    TulipBloomEffect,
+    LuminousThreadsEffect,
     GlassSmokeEffect,
     AsciiBloomEffect,
+    AsciiSwirlEffect,
+    AsciiBurnRevealEffect,
     TextCloudEffect,
     PixelStreaksEffect,
     MultiImageMorphEffect,
@@ -47,8 +57,13 @@ __all__ = [
     "DiamondGlowEffect",
     "BrushStrokesEffect",
     "BouquetEffect",
+    "ParticleBouquetEffect",
+    "TulipBloomEffect",
+    "LuminousThreadsEffect",
     "GlassSmokeEffect",
     "AsciiBloomEffect",
+    "AsciiSwirlEffect",
+    "AsciiBurnRevealEffect",
     "TextCloudEffect",
     "PixelStreaksEffect",
     "MultiImageMorphEffect",

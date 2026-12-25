@@ -574,9 +574,10 @@ class AsciiBloomEffect(BaseEffect):
                 default="garden",
                 choices=(
                     ("garden", "3D Açan Çiçek Bahçesi"),
-                    ("image_relief", "Görselden 3D ASCII"),
+                    ("breathing_photo", "Nefes Alan ASCII Fotoğraf"),
+                    ("image_relief", "Görselden 3D ASCII Kabartma"),
                 ),
-                tooltip="3B açılan çiçek bahçesi (video stili) veya yüklenen görselin kendisinden 3B kabartma ASCII.",
+                tooltip="3B açılan çiçek bahçesi, çift ışıklı nefes alan ASCII fotoğraf veya 3B kabartma ASCII.",
             ),
             ParamSpec(
                 key="color_palette",
@@ -961,12 +962,13 @@ class AsciiBloomEffect(BaseEffect):
             return np.eye(4, dtype=np.float32)
 
         phase = tour_t * speed
-        if scene_mode == "image_relief":
-            yaw = math.sin(phase) * 0.28 * blend
-            pitch = math.sin(phase * 0.72 + 0.6) * 0.14 * blend
-            tx = math.sin(phase * 0.6) * 0.08 * blend
-            ty = math.cos(phase * 0.5) * 0.05 * blend
-            tz = math.sin(phase * 0.8) * 0.14 * blend
+        if scene_mode in ("image_relief", "breathing_photo"):
+            scale_mul = 0.35 if scene_mode == "breathing_photo" else 1.0
+            yaw = math.sin(phase) * 0.28 * blend * scale_mul
+            pitch = math.sin(phase * 0.72 + 0.6) * 0.14 * blend * scale_mul
+            tx = math.sin(phase * 0.6) * 0.08 * blend * scale_mul
+            ty = math.cos(phase * 0.5) * 0.05 * blend * scale_mul
+            tz = math.sin(phase * 0.8) * 0.14 * blend * scale_mul
             return (_make_translate(tx, ty, tz) @ _make_rot_x(pitch) @ _make_rot_y(yaw)).astype(np.float32)
 
         # 3B Bahçe Gezintisi: hero çiçeğin etrafından yan çiçeklere ve üst/alt derinliğe akıcı süzülme
@@ -1025,7 +1027,11 @@ class AsciiBloomEffect(BaseEffect):
         ctx.disable(moderngl.BLEND)
         ctx.disable(moderngl.CULL_FACE)
 
-        if scene_mode == "image_relief" and state.image_texture is not None and state.depth_texture is not None:
+        if (
+            scene_mode in ("image_relief", "breathing_photo")
+            and state.image_texture is not None
+            and state.depth_texture is not None
+        ):
             assert self._relief_prog is not None and self._relief_vao is not None
             state.image_texture.use(location=0)
             state.depth_texture.use(location=1)
@@ -1037,6 +1043,7 @@ class AsciiBloomEffect(BaseEffect):
             self.set_uniform_if_present(self._relief_prog, "uTime", float(state.time))
             self.set_uniform_if_present(self._relief_prog, "uIntro", float(state.intro))
             self.set_uniform_if_present(self._relief_prog, "uIntroMode", int(state.intro_mode))
+            self.set_uniform_if_present(self._relief_prog, "uBreathMode", 1 if scene_mode == "breathing_photo" else 0)
             self.set_uniform_if_present(self._relief_prog, "uBloomSpeed", float(self.params["bloom_speed"]))
             self.set_uniform_if_present(self._relief_prog, "uDepthScale", float(self.params["depth_scale"]))
             self.set_uniform_if_present(self._relief_prog, "uMouseWorld", state.mouse_world)

@@ -9,6 +9,10 @@ out vec4 fragColor;
 
 void main() {
     vec3 color = texture(uSceneTex, vUv).rgb;
+    if (any(isnan(color)) || any(isinf(color))) {
+        color = vec3(0.0);
+    }
+    color = clamp(color, vec3(0.0), vec3(12.0));
     float brightness = max(max(color.r, color.g), color.b);
 
     // Yumuşak diz (soft-knee) HDR parlaklık eşiği
