@@ -20,6 +20,9 @@ Thumbs.db
 *.webp
 *.wav
 *.mp3
+!assets/*.webp
+!assets/*.gif
+!assets/*.png
 
 # Internal / Local Notes & Logs
 memory.md

@@ -18,6 +18,25 @@
 
 ---
 
+## 🎬 Showcase
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="assets/demo_3d_bouquet.webp" alt="3D Particle Bouquet &amp; Morpho Butterfly" width="360" /><br />
+        <sub><strong>3D Particle Bouquet &amp; Butterfly</strong> — Solid 3D Diamond-Code Mosaic &amp; God-Rays</sub>
+      </td>
+      <td align="center">
+        <img src="assets/demo_typography_scramble.webp" alt="Typography FX Scramble Decode" width="360" /><br />
+        <sub><strong>Typography FX</strong> — Terminal Scramble Decode &amp; CRT Phosphor Glow</sub>
+      </td>
+    </tr>
+  </table>
+</div>
+
+---
+
 ## ✨ Features
 
 ### 🎨 16 Real-Time GPU Effects
