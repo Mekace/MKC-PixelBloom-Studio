@@ -15,8 +15,10 @@ from effects.multi_morph import MultiImageMorphEffect
 from effects.particle_bouquet import ParticleBouquetEffect
 from effects.particle_wind import ParticleWindEffect
 from effects.pixel_streaks import PixelStreaksEffect
+from effects.seamless_zoom import SeamlessZoomTunnelEffect
 from effects.text_cloud import TextCloudEffect
 from effects.tulip_bloom import TulipBloomEffect
+from effects.typography_fx import TypographyFXEffect
 
 EFFECT_CLASSES: tuple[type[BaseEffect], ...] = (
     ParticleWindEffect,
@@ -33,6 +35,8 @@ EFFECT_CLASSES: tuple[type[BaseEffect], ...] = (
     TextCloudEffect,
     PixelStreaksEffect,
     MultiImageMorphEffect,
+    SeamlessZoomTunnelEffect,
+    TypographyFXEffect,
 )
 
 
@@ -67,6 +71,8 @@ __all__ = [
     "TextCloudEffect",
     "PixelStreaksEffect",
     "MultiImageMorphEffect",
+    "SeamlessZoomTunnelEffect",
+    "TypographyFXEffect",
     "EFFECT_CLASSES",
     "create_effect_registry",
     "create_effect_by_id",

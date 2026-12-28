@@ -25,10 +25,11 @@ class PresetData:
     intro_mode: int = 1
     auto_sway: bool = False
     code_overlay: bool = False
+    typo_overlay: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "version": 1,
+        payload: dict[str, Any] = {
+            "version": 2,
             "name": self.name,
             "effect_id": self.effect_id,
             "effect_params": dict(self.effect_params),
@@ -40,9 +41,13 @@ class PresetData:
             "auto_sway": bool(self.auto_sway),
             "code_overlay": bool(self.code_overlay),
         }
+        if self.typo_overlay:
+            payload["typo_overlay"] = dict(self.typo_overlay)
+        return payload
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any], fallback_name: str = "Preset") -> PresetData:
+        raw_ov = payload.get("typo_overlay")
         return cls(
             name=str(payload.get("name") or fallback_name),
             effect_id=str(payload["effect_id"]),
@@ -54,6 +59,7 @@ class PresetData:
             intro_mode=int(payload.get("intro_mode", 1)),
             auto_sway=bool(payload.get("auto_sway", False)),
             code_overlay=bool(payload.get("code_overlay", False)),
+            typo_overlay=dict(raw_ov) if isinstance(raw_ov, dict) else None,
         )
 
 

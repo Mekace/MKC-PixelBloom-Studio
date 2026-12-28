@@ -13,8 +13,8 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from core.audio_analyzer import AudioAnalyzer, AudioTrackData
 from core.image_processor import ImageProcessor, ProcessedImage
-from core.renderer import ASPECT_PRESETS, BloomRenderer, CameraState
-from effects import BaseEffect, MultiImageMorphEffect
+from core.renderer import ASPECT_PRESETS, BloomRenderer, CameraState, TypographyOverlayConfig
+from effects import BaseEffect, MultiImageMorphEffect, SeamlessZoomTunnelEffect
 from effects.base_effect import DEFAULT_INTRO_MODE
 
 
@@ -25,9 +25,12 @@ class GLViewport(QOpenGLWidget):
     file_dropped = Signal(str)
     files_dropped = Signal(list)
     audio_file_dropped = Signal(str)
+    svg_file_dropped = Signal(str)
     fps_updated = Signal(float)
     audio_levels_updated = Signal(float, float, float)  # (bass, mid, treble)
     morph_timeline_updated = Signal(int, int, float, float, float)  # (idx_a, idx_b, morph_t, norm, total_dur)
+    tunnel_portal_picked = Signal(int, float, float)  # (stage_idx, u_img, v_img)
+    tunnel_portal_info_updated = Signal(int, float, float, bool, bool)  # (idx, u, v, is_manual, manual_mode)
     gl_error = Signal(str)
 
     def __init__(self, parent=None) -> None:
@@ -40,14 +43,17 @@ class GLViewport(QOpenGLWidget):
         self._renderer: Optional[BloomRenderer] = None
         self._pending_image: Optional[ProcessedImage] = None
         self._pending_morph_images: Optional[list[ProcessedImage]] = None
+        self._pending_tunnel_images: Optional[list[ProcessedImage]] = None
         self._pending_effect_id: Optional[str] = None
 
-        # Canlı Ses Tepkisi durumu
+        # Canlı Ses Tepkisi durumu (dosya FFT veya canlı mikrofon/sistem sesi)
         self._audio_track: Optional[AudioTrackData] = None
         self._audio_sensitivity: float = 1.2
         self._audio_time_provider: Optional[Callable[[], Optional[float]]] = None
+        self._live_audio_provider: Optional[Callable[[float], tuple[float, float, float]]] = None
         self._cur_audio_levels: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._ui_sync_accum: float = 0.0
+        self._typo_overlay = TypographyOverlayConfig()
 
         self._aspect_preset: str = "9:16 Reels"
         self._intro_mode: int = DEFAULT_INTRO_MODE
@@ -66,6 +72,7 @@ class GLViewport(QOpenGLWidget):
         self._target_pitch: float = 0.0
         self._target_zoom: float = 1.0
         self._dragging: bool = False
+        self._press_mouse_pos: QPointF = QPointF()
         self._last_mouse_pos: QPointF = QPointF()
 
         # Fare itme durumu (yalnızca aktif hareket sırasında çalışır, durunca zarifçe söner)
@@ -96,6 +103,7 @@ class GLViewport(QOpenGLWidget):
 
             self._renderer = BloomRenderer(self._ctx)
             self._renderer.camera.auto_sway = self._auto_sway
+            self._renderer.typo_overlay = self._typo_overlay.copy()
             if self._pending_effect_id is not None:
                 self._renderer.set_active_effect(self._pending_effect_id)
                 self._pending_effect_id = None
@@ -107,6 +115,11 @@ class GLViewport(QOpenGLWidget):
                 if isinstance(morph_fx, MultiImageMorphEffect):
                     morph_fx.upload_morph_images(self._ctx, self._pending_morph_images)
                 self._pending_morph_images = None
+            if self._pending_tunnel_images is not None:
+                tunnel_fx = self._renderer.effects.get("seamless_zoom")
+                if isinstance(tunnel_fx, SeamlessZoomTunnelEffect):
+                    tunnel_fx.upload_tunnel_images(self._ctx, self._pending_tunnel_images)
+                self._pending_tunnel_images = None
             self.renderer_ready.emit()
         except Exception as exc:  # noqa: BLE001
             self.gl_error.emit(f"OpenGL / ModernGL başlatılamadı: {exc}")
@@ -196,8 +209,10 @@ class GLViewport(QOpenGLWidget):
             if self._mouse_active > 0.005:
                 self._update_mouse_world()
 
-        # Canlı ses FFT seviyelerini hesapla
-        if self._audio_track is not None:
+        # Canlı ses FFT seviyelerini hesapla (canlı mikrofon/sistem sesi öncelikli, yoksa yüklü dosya)
+        if self._live_audio_provider is not None:
+            self._cur_audio_levels = self._live_audio_provider(self._audio_sensitivity)
+        elif self._audio_track is not None:
             audio_t: Optional[float] = None
             if self._audio_time_provider is not None:
                 audio_t = self._audio_time_provider()
@@ -216,7 +231,7 @@ class GLViewport(QOpenGLWidget):
         self._ui_sync_accum += dt
         if self._ui_sync_accum >= 0.05:
             self._ui_sync_accum = 0.0
-            if self._audio_track is not None:
+            if self._live_audio_provider is not None or self._audio_track is not None:
                 self.audio_levels_updated.emit(*self._cur_audio_levels)
             if self._renderer is not None and isinstance(
                 self._renderer.active_effect, MultiImageMorphEffect
@@ -225,6 +240,18 @@ class GLViewport(QOpenGLWidget):
                 idx_a, idx_b, morph_t, norm = mfx.last_timeline_info
                 self.morph_timeline_updated.emit(
                     idx_a, idx_b, morph_t, norm, mfx.total_cycle_duration()
+                )
+            elif self._renderer is not None and isinstance(
+                self._renderer.active_effect, SeamlessZoomTunnelEffect
+            ):
+                tfx = self._renderer.active_effect
+                idx_a, idx_b, seg_t, norm = tfx.last_timeline_info
+                self.morph_timeline_updated.emit(
+                    idx_a, idx_b, seg_t, norm, tfx.total_cycle_duration()
+                )
+                p_idx, pu, pv, is_man = tfx.active_portal_summary()
+                self.tunnel_portal_info_updated.emit(
+                    p_idx, pu, pv, is_man, tfx.is_manual_portal_mode()
                 )
 
         self._fps_frames += 1
@@ -338,6 +365,26 @@ class GLViewport(QOpenGLWidget):
         self._code_overlay = bool(enabled)
         self.update()
 
+    @property
+    def typo_overlay(self) -> TypographyOverlayConfig:
+        if self._renderer is not None:
+            return self._renderer.typo_overlay.copy()
+        return self._typo_overlay.copy()
+
+    def set_typo_overlay(self, config: TypographyOverlayConfig) -> None:
+        self._typo_overlay = config.copy()
+        if self._renderer is not None:
+            self._renderer.typo_overlay = self._typo_overlay.copy()
+        self.update()
+
+    def set_live_audio_provider(
+        self, provider: Optional[Callable[[float], tuple[float, float, float]]]
+    ) -> None:
+        self._live_audio_provider = provider
+        if provider is None and self._audio_track is None:
+            self._cur_audio_levels = (0.0, 0.0, 0.0)
+            self.audio_levels_updated.emit(0.0, 0.0, 0.0)
+
     def is_playing(self) -> bool:
         return self._playing
 
@@ -441,11 +488,64 @@ class GLViewport(QOpenGLWidget):
     def set_morph_manual_progress(self, progress: Optional[float]) -> None:
         if self._renderer is None:
             return
+        active = self._renderer.active_effect
+        if isinstance(active, SeamlessZoomTunnelEffect):
+            active.set_manual_progress(progress)
+            if progress is not None:
+                self._time_sec = progress * active.total_cycle_duration()
+            self.update()
+            return
         morph_fx = self._renderer.effects.get("multi_morph")
         if isinstance(morph_fx, MultiImageMorphEffect):
             morph_fx.set_manual_progress(progress)
             if progress is not None:
                 self._time_sec = progress * morph_fx.total_cycle_duration()
+            self.update()
+
+    def set_tunnel_images(
+        self,
+        images: list[ProcessedImage],
+        replay_intro: bool = False,
+        manual_portals: Optional[dict[int, tuple[float, float]]] = None,
+    ) -> None:
+        if self._renderer is None or self._ctx is None:
+            self._pending_tunnel_images = list(images)
+            return
+        tunnel_fx = self._renderer.effects.get("seamless_zoom")
+        if not isinstance(tunnel_fx, SeamlessZoomTunnelEffect):
+            return
+        self.makeCurrent()
+        try:
+            tunnel_fx.upload_tunnel_images(self._ctx, images, manual_portals=manual_portals)
+        finally:
+            self.doneCurrent()
+        if replay_intro:
+            self._time_sec = 0.0
+            self.replay_intro()
+        self.update()
+
+    def reset_tunnel_manual_portals(self) -> None:
+        if self._renderer is None:
+            return
+        tunnel_fx = self._renderer.effects.get("seamless_zoom")
+        if isinstance(tunnel_fx, SeamlessZoomTunnelEffect):
+            tunnel_fx.reset_manual_portals()
+            self.update()
+
+    def jump_to_stage(self, stage_idx: int) -> None:
+        """Çoklu görsel efektlerinde belirtilen görselin başlangıç anına atlar."""
+        if self._renderer is None:
+            return
+        active = self._renderer.active_effect
+        if isinstance(active, SeamlessZoomTunnelEffect) and active.stage_count > 0:
+            idx = max(0, min(active.stage_count - 1, int(stage_idx)))
+            trans = max(0.2, float(active.get_param("transition_duration", 3.2)))
+            self._time_sec = float(idx) * trans
+            self.update()
+        elif isinstance(active, MultiImageMorphEffect) and active.stage_count > 0:
+            idx = max(0, min(active.stage_count - 1, int(stage_idx)))
+            seg = max(0.2, float(active.get_param("hold_duration", 1.6)) + float(active.get_param("transition_duration", 2.4)))
+            self._time_sec = float(idx) * seg
             self.update()
 
     # ------------------------------------------------------------------
@@ -454,14 +554,39 @@ class GLViewport(QOpenGLWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._dragging = True
+            self._press_mouse_pos = event.position()
             self._last_mouse_pos = event.position()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            was_click = (pos - self._press_mouse_pos).manhattanLength() < 6.0
             self._dragging = False
             self.unsetCursor()
+            if was_click and self._renderer is not None:
+                active = self._renderer.active_effect
+                if isinstance(active, SeamlessZoomTunnelEffect) and active.is_manual_portal_mode():
+                    dpr = max(1.0, float(self.devicePixelRatioF()))
+                    phys_h = max(1, int(round(self.height() * dpr)))
+                    fx, fy, fw, fh = self._canvas_rect_phys
+                    if fw > 1 and fh > 1:
+                        mx_phys = pos.x() * dpr
+                        my_phys_gl = phys_h - (pos.y() * dpr)
+                        cu = (mx_phys - fx) / float(fw)
+                        cv = (my_phys_gl - fy) / float(fh)
+                        if 0.0 <= cu <= 1.0 and 0.0 <= cv <= 1.0:
+                            picked = active.set_manual_portal_from_viewport_uv(
+                                cu, cv, view_aspect=float(fw) / float(fh)
+                            )
+                            if picked is not None:
+                                self.tunnel_portal_picked.emit(*picked)
+                                p_idx, pu, pv, is_man = active.active_portal_summary()
+                                self.tunnel_portal_info_updated.emit(
+                                    p_idx, pu, pv, is_man, True
+                                )
+                                self.update()
         super().mouseReleaseEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -476,6 +601,12 @@ class GLViewport(QOpenGLWidget):
             self._last_mouse_pos = pos
             self._target_yaw = max(-1.15, min(1.15, self._target_yaw - dx * 0.0055))
             self._target_pitch = max(-0.85, min(0.85, self._target_pitch + dy * 0.0055))
+        elif self._renderer is not None:
+            active = self._renderer.active_effect
+            if isinstance(active, SeamlessZoomTunnelEffect) and active.is_manual_portal_mode():
+                self.setCursor(Qt.CursorShape.CrossCursor)
+            else:
+                self.unsetCursor()
         super().mouseMoveEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
@@ -499,7 +630,11 @@ class GLViewport(QOpenGLWidget):
             for url in event.mimeData().urls():
                 if url.isLocalFile():
                     local = url.toLocalFile()
-                    if ImageProcessor.is_supported_file(local) or AudioAnalyzer.is_supported_audio(local):
+                    if (
+                        ImageProcessor.is_supported_file(local)
+                        or AudioAnalyzer.is_supported_audio(local)
+                        or local.lower().endswith(".svg")
+                    ):
                         event.acceptProposedAction()
                         return
         event.ignore()
@@ -508,21 +643,26 @@ class GLViewport(QOpenGLWidget):
         if event.mimeData().hasUrls():
             images: list[str] = []
             audios: list[str] = []
+            svgs: list[str] = []
             for url in event.mimeData().urls():
                 if not url.isLocalFile():
                     continue
                 local = url.toLocalFile()
-                if ImageProcessor.is_supported_file(local):
+                if local.lower().endswith(".svg"):
+                    svgs.append(local)
+                elif ImageProcessor.is_supported_file(local):
                     images.append(local)
                 elif AudioAnalyzer.is_supported_audio(local):
                     audios.append(local)
+            if svgs:
+                self.svg_file_dropped.emit(svgs[0])
             if audios:
                 self.audio_file_dropped.emit(audios[0])
             if len(images) > 1:
                 self.files_dropped.emit(images)
             elif len(images) == 1:
                 self.file_dropped.emit(images[0])
-            if images or audios:
+            if images or audios or svgs:
                 event.acceptProposedAction()
                 return
         event.ignore()

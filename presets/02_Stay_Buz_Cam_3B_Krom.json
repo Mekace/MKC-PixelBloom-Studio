@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "name": "02 • Stay Buz Cam 3B Krom",
+  "effect_id": "typography_fx",
+  "effect_params": {
+    "sub_mode": "glass_chrome",
+    "source_mode": "text",
+    "text_content": "stay\nGECENİN IŞIĞI",
+    "font_size": 340,
+    "bevel_depth": 1.3,
+    "light_speed": 0.85,
+    "grain_dust": 0.6,
+    "bloom_intensity": 0.58,
+    "bg_mode": "black"
+  },
+  "bg_mode": "brightness",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "16:9 Yatay",
+  "intro_mode": 1,
+  "auto_sway": false,
+  "code_overlay": false
+}

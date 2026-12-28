@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "name": "10 • Cam Işıltı & İpek Duman Reels",
+  "effect_id": "glass_smoke",
+  "effect_params": {
+    "edge_glow": 1.55,
+    "glass_opacity": 0.74,
+    "smoke_intensity": 1.25,
+    "smoke_speed": 0.9,
+    "caustic_shimmer": 0.85,
+    "spark_amount": 1.25,
+    "depth_scale": 0.42,
+    "bloom_intensity": 1.1,
+    "mouse_force": 0.85
+  },
+  "bg_mode": "smart_subject",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "9:16 Reels",
+  "intro_mode": 1,
+  "auto_sway": true,
+  "code_overlay": false
+}

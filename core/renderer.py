@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 import moderngl
 import numpy as np
@@ -43,6 +43,83 @@ class CameraState:
             auto_sway=self.auto_sway,
             sway_speed=self.sway_speed,
             sway_amount=self.sway_amount,
+        )
+
+
+@dataclass
+class TypographyOverlayConfig:
+    """Katman Kompozitörü: Herhangi bir arka plan efektinin üstüne binen canlı Tipografi/Logo katmanı."""
+
+    enabled: bool = False
+    sub_mode: str = "glass_chrome"
+    source_mode: str = "text"
+    logo_path: str = ""
+    text_content: str = "PIXELBLOOM"
+    font_path: str = ""
+    font_size: int = 240
+    scale: float = 0.78
+    offset_y: float = -0.32
+    opacity: float = 1.0
+    blend_mode: str = "normal"  # "normal" | "add"
+    color_primary: str = "#F2EDE4"
+    color_secondary: str = "#E86A17"
+    bloom_boost: float = 0.45
+
+    def copy(self) -> TypographyOverlayConfig:
+        return TypographyOverlayConfig(
+            enabled=bool(self.enabled),
+            sub_mode=str(self.sub_mode),
+            source_mode=str(self.source_mode),
+            logo_path=str(self.logo_path),
+            text_content=str(self.text_content),
+            font_path=str(self.font_path),
+            font_size=int(self.font_size),
+            scale=float(self.scale),
+            offset_y=float(self.offset_y),
+            opacity=float(self.opacity),
+            blend_mode=str(self.blend_mode),
+            color_primary=str(self.color_primary),
+            color_secondary=str(self.color_secondary),
+            bloom_boost=float(self.bloom_boost),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": bool(self.enabled),
+            "sub_mode": str(self.sub_mode),
+            "source_mode": str(self.source_mode),
+            "logo_path": str(self.logo_path),
+            "text_content": str(self.text_content),
+            "font_path": str(self.font_path),
+            "font_size": int(self.font_size),
+            "scale": float(self.scale),
+            "offset_y": float(self.offset_y),
+            "opacity": float(self.opacity),
+            "blend_mode": str(self.blend_mode),
+            "color_primary": str(self.color_primary),
+            "color_secondary": str(self.color_secondary),
+            "bloom_boost": float(self.bloom_boost),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Optional[dict[str, Any]]) -> TypographyOverlayConfig:
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            enabled=bool(data.get("enabled", False)),
+            sub_mode=str(data.get("sub_mode", "glass_chrome")),
+            source_mode=str(data.get("source_mode", "text")),
+            logo_path=str(data.get("logo_path", "")),
+            text_content=str(data.get("text_content", "PIXELBLOOM")),
+            font_path=str(data.get("font_path", "")),
+            font_size=int(data.get("font_size", 240)),
+            scale=float(data.get("scale", 0.78)),
+            offset_y=float(data.get("offset_y", -0.32)),
+            opacity=float(data.get("opacity", 1.0)),
+            blend_mode=str(data.get("blend_mode", "normal")),
+            color_primary=str(data.get("color_primary", "#F2EDE4")),
+            color_secondary=str(data.get("color_secondary", "#E86A17")),
+            bloom_boost=float(data.get("bloom_boost", 0.45)),
         )
 
 
@@ -94,6 +171,10 @@ class BloomRenderer:
 
         self.camera = CameraState()
         self.processed_image: Optional[ProcessedImage] = None
+
+        # Katman Kompozitörü: Üst Tipografi/Logo katmanı
+        self.typo_overlay = TypographyOverlayConfig()
+        self._overlay_typo_fx: Optional[BaseEffect] = None
 
         # GPU görsel kaynakları
         self._point_vbo: Optional[moderngl.Buffer] = None
@@ -278,7 +359,12 @@ class BloomRenderer:
         fov_rad = math.radians(self.camera.fov_deg)
         tan_half_y = math.tan(fov_rad * 0.5)
 
-        half_w, half_h = self.processed_image.world_half_size if self.processed_image else (0.75, 1.0)
+        if self.active_effect_id == "typography_fx":
+            half_w, half_h = (0.95, 0.95)
+        elif self.processed_image is not None:
+            half_w, half_h = self.processed_image.world_half_size
+        else:
+            half_w, half_h = (1.0, 0.62)
         # Kod çerçevesi açıkken eseri üst terminal ve alt kod panelinin tam ortasına yerleştir
         margin = 1.48 if code_overlay else 1.14
         dist_v = (half_h * margin) / max(tan_half_y, 1e-4)
@@ -343,6 +429,89 @@ class BloomRenderer:
         hit = near3 + t * (far3 - near3)
         return (float(hit[0]), float(hit[1]), 0.0)
 
+    def _compute_overlay_mvp(self, width: int, height: int, scale: float, offset_y: float) -> np.ndarray:
+        """Üst Tipografi/Logo katmanını kamera dönüşünden bağımsız düz ve kadraja orantılı konumlandırır."""
+        aspect = max(float(width) / max(float(height), 1.0), 0.1)
+        fov_rad = math.radians(42.0)
+        tan_half = math.tan(fov_rad * 0.5)
+        # Kare [-1, 1] tipografi düzleminin her kadraj oranında (9:16, 1:1, 16:9) taşmadan sığması için mesafe
+        fit_z = max(1.0 / tan_half, 1.0 / max(tan_half * aspect, 1e-4))
+        proj = _perspective(fov_rad, aspect, 0.1, 40.0)
+        view = _look_at(
+            np.array([0.0, 0.0, fit_z], dtype=np.float32),
+            np.array([0.0, 0.0, 0.0], dtype=np.float32),
+            np.array([0.0, 1.0, 0.0], dtype=np.float32),
+        )
+        s = max(0.15, min(1.8, float(scale)))
+        ty = float(offset_y) * (fit_z * tan_half * 0.85)
+        model = np.eye(4, dtype=np.float32)
+        model[0, 0] = s
+        model[1, 1] = s
+        model[2, 2] = s
+        model[1, 3] = ty
+        return (proj @ view @ model).astype(np.float32)
+
+    def _render_typo_overlay_layer(
+        self,
+        vw: int,
+        vh: int,
+        time_sec: float,
+        intro: float,
+        intro_mode: int,
+        audio_bass: float,
+        audio_mid: float,
+        audio_treble: float,
+    ) -> None:
+        """Katman Kompozitöründe aktif efektin üstüne canlı Typography FX / SVG Logo katmanını işler."""
+        from effects.typography_fx import TypographyFXEffect
+
+        cfg = self.typo_overlay
+        if self._overlay_typo_fx is None:
+            fx = TypographyFXEffect()
+            fx.initialize(self.ctx)
+            self._overlay_typo_fx = fx
+        assert isinstance(self._overlay_typo_fx, TypographyFXEffect)
+        fx = self._overlay_typo_fx
+
+        fx.set_param("sub_mode", cfg.sub_mode)
+        fx.set_param("source_mode", cfg.source_mode)
+        fx.set_param("logo_path", cfg.logo_path)
+        fx.set_param("text_content", cfg.text_content or "PIXELBLOOM")
+        if cfg.font_path:
+            fx.set_param("font_path", cfg.font_path)
+        fx.set_param("font_size", int(cfg.font_size))
+        fx.set_param("color_primary", cfg.color_primary)
+        fx.set_param("color_secondary", cfg.color_secondary)
+        fx.set_param("grain_dust", 0.0)  # Üst katmanda arka plan tozu olmasın
+        fx.set_overlay_mode(True, opacity=cfg.opacity, additive=(cfg.blend_mode == "add"))
+
+        assert self._scene_fbo is not None
+        self._scene_fbo.use()
+        self.ctx.viewport = (0, 0, vw, vh)
+
+        ov_mvp = self._compute_overlay_mvp(vw, vh, scale=cfg.scale, offset_y=cfg.offset_y)
+        ov_state = RenderState(
+            mvp=ov_mvp,
+            time=time_sec,
+            intro=intro,
+            intro_mode=intro_mode,
+            resolution=(vw, vh),
+            image_aspect=1.0,
+            world_half_size=(1.0, 1.0),
+            mouse_world=(0.0, 0.0, 0.0),
+            mouse_active=0.0,
+            point_vbo=self._point_vbo,
+            point_count=self._point_count,
+            image_texture=self._image_tex,
+            depth_texture=self._depth_tex,
+            audio_bass=audio_bass,
+            audio_mid=audio_mid,
+            audio_treble=audio_treble,
+            camera_yaw=0.0,
+            camera_pitch=0.0,
+        )
+        fx.render(self.ctx, ov_state)
+
     def render_to_framebuffer(
         self,
         target_fbo: moderngl.Framebuffer,
@@ -356,6 +525,8 @@ class BloomRenderer:
         audio_mid: float = 0.0,
         audio_treble: float = 0.0,
         code_overlay: bool = False,
+        transparent_output: Optional[bool] = None,
+        preview_checkerboard: bool = True,
     ) -> None:
         """Sahneyi HDR + 2 aşamalı Ping-Pong Bloom ile hedef FBO'daki belirtilen alana çizer."""
         vx, vy, vw, vh = viewport
@@ -363,23 +534,41 @@ class BloomRenderer:
         vh = max(16, int(vh))
         self._ensure_fbos(vw, vh)
 
-        # 1. HDR Sahne Geçişi (#000000 saf siyah arka plan)
+        effect = self.active_effect
+        typo_layer_active = bool(self.typo_overlay.enabled and effect.effect_id != "typography_fx")
+        can_render = (self.processed_image is not None) or (not effect.requires_image()) or typo_layer_active
+        use_transparent = (
+            bool(transparent_output)
+            if transparent_output is not None
+            else effect.wants_transparent_background()
+        )
+
+        # 1. HDR Sahne Geçişi (Siyah #000000 veya Şeffaf Alpha 0.0)
         assert self._scene_fbo is not None
         self._scene_fbo.use()
         self.ctx.viewport = (0, 0, vw, vh)
-        self.ctx.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
+        self.ctx.clear(0.0, 0.0, 0.0, 0.0 if use_transparent else 1.0, depth=1.0)
 
-        effect = self.active_effect
-        if self.processed_image is not None:
+        base_can_render = (self.processed_image is not None) or (not effect.requires_image())
+        if base_can_render:
             mvp = self.compute_mvp(vw, vh, time_sec=time_sec, code_overlay=code_overlay)
+            eff_yaw = self.camera.yaw
+            eff_pitch = self.camera.pitch
+            if self.camera.auto_sway:
+                s = self.camera.sway_speed
+                amp = self.camera.sway_amount
+                eff_yaw += math.sin(time_sec * s) * amp
+                eff_pitch += math.sin(time_sec * s * 0.68 + 0.8) * (amp * 0.24)
+            img_aspect = self.processed_image.aspect_ratio if self.processed_image else (1280.0 / 768.0)
+            world_half = self.processed_image.world_half_size if self.processed_image else (1.0, 0.6)
             state = RenderState(
                 mvp=mvp,
                 time=time_sec,
                 intro=intro,
                 intro_mode=intro_mode,
                 resolution=(vw, vh),
-                image_aspect=self.processed_image.aspect_ratio,
-                world_half_size=self.processed_image.world_half_size,
+                image_aspect=img_aspect,
+                world_half_size=world_half,
                 mouse_world=mouse_world,
                 mouse_active=mouse_active,
                 point_vbo=self._point_vbo,
@@ -389,10 +578,27 @@ class BloomRenderer:
                 audio_bass=audio_bass,
                 audio_mid=audio_mid,
                 audio_treble=audio_treble,
+                camera_yaw=eff_yaw,
+                camera_pitch=eff_pitch,
             )
             effect.render(self.ctx, state)
 
+        # 1B. Katman Kompozitörü: Aktif efektin üstüne canlı Tipografi / SVG Logo katmanını bindir
+        if typo_layer_active:
+            self._render_typo_overlay_layer(
+                vw=vw,
+                vh=vh,
+                time_sec=time_sec,
+                intro=intro,
+                intro_mode=intro_mode,
+                audio_bass=audio_bass,
+                audio_mid=audio_mid,
+                audio_treble=audio_treble,
+            )
+
         bloom_intensity, bloom_threshold = effect.get_bloom_settings()
+        if typo_layer_active:
+            bloom_intensity = max(bloom_intensity, float(self.typo_overlay.bloom_boost))
 
         # 2. Aşama 1 Bloom: Bright-Pass (Yarı çözünürlük)
         self.ctx.disable(moderngl.BLEND | moderngl.DEPTH_TEST)
@@ -402,7 +608,7 @@ class BloomRenderer:
         assert self._bloom_tex_q_a is not None and self._bloom_tex_q_b is not None
         assert self._scene_tex is not None
 
-        if bloom_intensity > 0.001 and self.processed_image is not None:
+        if bloom_intensity > 0.001 and can_render:
             hw, hh = self._bloom_fbo_a.size
             self._bloom_fbo_a.use()
             self.ctx.viewport = (0, 0, hw, hh)
@@ -471,6 +677,12 @@ class BloomRenderer:
         self._composite_prog["uBloomTex"].value = 1
         self._composite_prog["uBloomIntensity"].value = float(bloom_intensity)
         self._composite_prog["uExposure"].value = 1.15
+        if "uTransparentMode" in self._composite_prog:
+            self._composite_prog["uTransparentMode"].value = 1.0 if use_transparent else 0.0
+        if "uShowCheckerboard" in self._composite_prog:
+            self._composite_prog["uShowCheckerboard"].value = (
+                1.0 if (use_transparent and preview_checkerboard) else 0.0
+            )
         self._composite_vao.render(moderngl.TRIANGLE_STRIP)
 
         # 5. İsteğe Bağlı Viral Kod / Terminal Çerçevesi (Canlı + Offscreen Export'ta birebir!)
@@ -525,6 +737,8 @@ class BloomRenderer:
                 audio_mid=audio_mid,
                 audio_treble=audio_treble,
                 code_overlay=code_overlay,
+                transparent_output=False,
+                preview_checkerboard=False,
             )
             raw = output_fbo.read(components=3, alignment=1)
             frame = np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 3))
@@ -536,8 +750,51 @@ class BloomRenderer:
                 if out_tex is not None:
                     out_tex.release()
 
+    def render_offscreen_rgba(
+        self,
+        width: int,
+        height: int,
+        time_sec: float,
+        intro: float,
+        intro_mode: int = DEFAULT_INTRO_MODE,
+        audio_bass: float = 0.0,
+        audio_mid: float = 0.0,
+        audio_treble: float = 0.0,
+        code_overlay: bool = False,
+    ) -> np.ndarray:
+        """Şeffaf alfa kanalı korunmuş RGBA uint8 (H, W, 4) offscreen kare üretir (Transparent PNG için)."""
+        out_tex = self.ctx.texture((width, height), 4)
+        output_fbo = self.ctx.framebuffer(color_attachments=[out_tex])
+        try:
+            output_fbo.use()
+            self.ctx.clear(0.0, 0.0, 0.0, 0.0)
+            self.render_to_framebuffer(
+                target_fbo=output_fbo,
+                viewport=(0, 0, width, height),
+                time_sec=time_sec,
+                intro=intro,
+                intro_mode=intro_mode,
+                mouse_world=(0.0, 0.0, 0.0),
+                mouse_active=0.0,
+                audio_bass=audio_bass,
+                audio_mid=audio_mid,
+                audio_treble=audio_treble,
+                code_overlay=code_overlay,
+                transparent_output=True,
+                preview_checkerboard=False,
+            )
+            raw = output_fbo.read(components=4, alignment=1)
+            frame = np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 4))
+            return np.ascontiguousarray(frame[::-1, :, :])
+        finally:
+            output_fbo.release()
+            out_tex.release()
+
     def release(self) -> None:
         self._code_overlay.release()
+        if self._overlay_typo_fx is not None:
+            self._overlay_typo_fx.release()
+            self._overlay_typo_fx = None
         for effect in self.effects.values():
             effect.release()
         self._release_image_resources()

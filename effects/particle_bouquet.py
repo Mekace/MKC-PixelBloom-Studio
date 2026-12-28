@@ -697,6 +697,9 @@ class ParticleBouquetEffect(BaseEffect):
         self._built_key = (str(self.params["palette"]), pal["lily_base"])
         self._geometry_dirty = False
 
+    def requires_image(self) -> bool:
+        return False
+
     def on_image_updated(
         self,
         ctx: moderngl.Context,

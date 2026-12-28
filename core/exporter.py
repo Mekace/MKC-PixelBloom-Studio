@@ -19,9 +19,9 @@ from PIL import Image
 from PySide6.QtCore import QThread, Signal
 
 from core.audio_analyzer import AudioTrackData
-from core.image_processor import ProcessedImage
-from core.renderer import BloomRenderer, CameraState
-from effects import MultiImageMorphEffect, create_effect_by_id
+from core.image_processor import BackgroundMode, ImageProcessor, ProcessedImage
+from core.renderer import BloomRenderer, CameraState, TypographyOverlayConfig
+from effects import MultiImageMorphEffect, SeamlessZoomTunnelEffect, create_effect_by_id
 from effects.base_effect import DEFAULT_INTRO_MODE
 
 
@@ -60,9 +60,12 @@ class ExportConfig:
     code_overlay: bool = False
     gif_profile: str = "balanced"
     morph_images: list[ProcessedImage] | None = None
+    tunnel_images: list[ProcessedImage] | None = None
+    tunnel_manual_portals: dict[int, tuple[float, float]] | None = None
     audio_track: AudioTrackData | None = None
     audio_sensitivity: float = 1.2
     include_audio_in_mp4: bool = True
+    typo_overlay: TypographyOverlayConfig | None = None
 
 
 def create_offscreen_context() -> moderngl.Context:
@@ -87,7 +90,7 @@ class ExportWorker(QThread):
     cancelled = Signal()
     failed = Signal(str)
 
-    def __init__(self, image: ProcessedImage, config: ExportConfig, parent=None) -> None:
+    def __init__(self, image: ProcessedImage | None, config: ExportConfig, parent=None) -> None:
         super().__init__(parent)
         self._image = image
         self._config = config
@@ -113,10 +116,21 @@ class ExportWorker(QThread):
 
             renderer = BloomRenderer(ctx, effects={effect.effect_id: effect})
             renderer.camera = self._config.camera.copy()
-            renderer.upload_image(self._image)
+            if self._config.typo_overlay is not None:
+                renderer.typo_overlay = self._config.typo_overlay.copy()
+            if self._image is not None:
+                renderer.upload_image(self._image)
 
             if isinstance(effect, MultiImageMorphEffect) and self._config.morph_images:
                 effect.upload_morph_images(ctx, self._config.morph_images)
+            elif isinstance(effect, SeamlessZoomTunnelEffect):
+                effect.set_interactive_preview(False)
+                if self._config.tunnel_images:
+                    effect.upload_tunnel_images(
+                        ctx,
+                        self._config.tunnel_images,
+                        manual_portals=self._config.tunnel_manual_portals,
+                    )
 
             w = max(16, int(self._config.width))
             h = max(16, int(self._config.height))
@@ -178,6 +192,24 @@ class ExportWorker(QThread):
         t = self._config.current_time
         intro = self._config.current_intro
         bass, mid, treble = self._sample_audio(t)
+        if renderer.active_effect.wants_transparent_background():
+            frame_rgba = renderer.render_offscreen_rgba(
+                width,
+                height,
+                time_sec=t,
+                intro=intro,
+                intro_mode=self._config.intro_mode,
+                audio_bass=bass,
+                audio_mid=mid,
+                audio_treble=treble,
+                code_overlay=self._config.code_overlay,
+            )
+            if self._cancel_event.is_set():
+                return
+            Image.fromarray(frame_rgba, mode="RGBA").save(out_path, format="PNG", optimize=True)
+            self.progress.emit(1, 1, "Şeffaf RGBA PNG kaydedildi.")
+            return
+
         frame = renderer.render_offscreen_rgb(
             width,
             height,
@@ -495,3 +527,139 @@ class ExportWorker(QThread):
 
         if not self._cancel_event.is_set() and proc.returncode != 0:
             raise RuntimeError(f"FFmpeg WebP hatası: {stderr.decode(errors='ignore')[-400:]}")
+
+
+@dataclass
+class BatchExportItem:
+    """Toplu (Batch) dışa aktarım kuyruğundaki tek bir iş öğesi."""
+
+    label: str
+    config: ExportConfig
+    image: ProcessedImage | None = None
+    image_path: str | None = None
+    bg_mode: BackgroundMode = BackgroundMode.SMART_SUBJECT
+    brightness_threshold: float = 0.14
+    point_count: int = 65_000
+
+
+class BatchExportWorker(QThread):
+    """Birden fazla Preset, Görsel veya Metin satırını tek GPU bağlamıyla arka arkaya dışa aktarır."""
+
+    # (item_idx_1based, total_items, item_done_frames, item_total_frames, status_text)
+    progress = Signal(int, int, int, int, str)
+    finished_batch = Signal(list)  # başarıyla oluşturulan dosya yolları listesi
+    cancelled = Signal()
+    failed = Signal(str)
+
+    def __init__(self, items: list[BatchExportItem], parent=None) -> None:
+        super().__init__(parent)
+        self._items = list(items)
+        self._cancel_event = threading.Event()
+
+    def request_cancel(self) -> None:
+        self._cancel_event.set()
+
+    def run(self) -> None:
+        if not self._items:
+            self.finished_batch.emit([])
+            return
+
+        ctx: moderngl.Context | None = None
+        processor = ImageProcessor()
+        saved_paths: list[str] = []
+        total_items = len(self._items)
+
+        try:
+            self.progress.emit(0, total_items, 0, 1, "Toplu offscreen GPU bağlamı başlatılıyor...")
+            ctx = create_offscreen_context()
+
+            for idx, item in enumerate(self._items, start=1):
+                if self._cancel_event.is_set():
+                    break
+
+                cfg = item.config
+                out_path = Path(cfg.output_path)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                self.progress.emit(idx, total_items, 0, 1, f"[{idx}/{total_items}] Hazırlanıyor: {item.label}")
+
+                img_obj = item.image
+                if img_obj is None and item.image_path:
+                    img_obj = processor.process(
+                        item.image_path,
+                        bg_mode=item.bg_mode,
+                        brightness_threshold=item.brightness_threshold,
+                        point_count=item.point_count,
+                    )
+
+                effect = create_effect_by_id(cfg.effect_id)
+                effect.import_params(cfg.effect_params)
+                renderer = BloomRenderer(ctx, effects={effect.effect_id: effect})
+                out_tex: moderngl.Texture | None = None
+                out_fbo: moderngl.Framebuffer | None = None
+
+                try:
+                    renderer.camera = cfg.camera.copy()
+                    if cfg.typo_overlay is not None:
+                        renderer.typo_overlay = cfg.typo_overlay.copy()
+                    if img_obj is not None:
+                        renderer.upload_image(img_obj)
+
+                    if isinstance(effect, MultiImageMorphEffect) and cfg.morph_images:
+                        effect.upload_morph_images(ctx, cfg.morph_images)
+                    elif isinstance(effect, SeamlessZoomTunnelEffect):
+                        effect.set_interactive_preview(False)
+                        if cfg.tunnel_images:
+                            effect.upload_tunnel_images(
+                                ctx,
+                                cfg.tunnel_images,
+                                manual_portals=cfg.tunnel_manual_portals,
+                            )
+
+                    w = max(16, int(cfg.width))
+                    h = max(16, int(cfg.height))
+                    if cfg.fmt == ExportFormat.MP4:
+                        w = max(16, w & ~1)
+                        h = max(16, h & ~1)
+
+                    out_tex = ctx.texture((w, h), 3)
+                    out_fbo = ctx.framebuffer(color_attachments=[out_tex])
+
+                    # Tekil ExportWorker yardımcı metodlarını aynı bağlamda güvenle yeniden kullan
+                    helper = ExportWorker(image=img_obj, config=cfg)
+                    helper._cancel_event = self._cancel_event
+                    helper.progress.connect(
+                        lambda done, tot, msg, i=idx, lbl=item.label: self.progress.emit(
+                            i, total_items, done, tot, f"[{i}/{total_items}] {lbl} — {msg}"
+                        )
+                    )
+
+                    if cfg.fmt == ExportFormat.PNG:
+                        helper._export_png(renderer, out_fbo, w, h, out_path)
+                    elif cfg.fmt == ExportFormat.MP4:
+                        helper._export_mp4(renderer, out_fbo, w, h, out_path)
+                    elif cfg.fmt == ExportFormat.GIF:
+                        helper._export_gif(renderer, out_fbo, w, h, out_path)
+                    elif cfg.fmt == ExportFormat.WEBP:
+                        helper._export_webp(renderer, out_fbo, w, h, out_path)
+
+                    if self._cancel_event.is_set():
+                        if out_path.exists():
+                            out_path.unlink(missing_ok=True)
+                        break
+                    saved_paths.append(str(out_path))
+                finally:
+                    renderer.release()
+                    if out_fbo is not None:
+                        out_fbo.release()
+                    if out_tex is not None:
+                        out_tex.release()
+
+            if self._cancel_event.is_set():
+                self.cancelled.emit()
+            else:
+                self.finished_batch.emit(saved_paths)
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+        finally:
+            if ctx is not None:
+                ctx.release()

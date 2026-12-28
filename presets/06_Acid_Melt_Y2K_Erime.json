@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "name": "06 • Acid Melt Y2K Erime",
+  "effect_id": "typography_fx",
+  "effect_params": {
+    "sub_mode": "acid_melt",
+    "source_mode": "text",
+    "text_content": "just start\nGECENİN IŞIĞI",
+    "font_size": 260,
+    "melt_amount": 1.15,
+    "light_speed": 0.95,
+    "grain_dust": 0.55,
+    "bloom_intensity": 0.46,
+    "bg_mode": "black"
+  },
+  "bg_mode": "brightness",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "16:9 Yatay",
+  "intro_mode": 1,
+  "auto_sway": false,
+  "code_overlay": false
+}

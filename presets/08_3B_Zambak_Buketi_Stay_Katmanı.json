@@ -1,0 +1,39 @@
+{
+  "version": 2,
+  "name": "08 • 3B Zambak Buketi + Stay Katmanı",
+  "effect_id": "particle_bouquet",
+  "effect_params": {
+    "render_style": "mosaic",
+    "palette": "blush_lily",
+    "show_butterfly": true,
+    "tile_size": 6.5,
+    "god_ray": 0.82,
+    "floating_petals": 0.85,
+    "turn_speed": 0.7,
+    "brightness": 1.14,
+    "bloom_intensity": 0.44
+  },
+  "bg_mode": "smart_subject",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "9:16 Reels",
+  "intro_mode": 1,
+  "auto_sway": false,
+  "code_overlay": false,
+  "typo_overlay": {
+    "enabled": true,
+    "sub_mode": "glass_chrome",
+    "source_mode": "text",
+    "logo_path": "",
+    "text_content": "BLOOM",
+    "font_path": "",
+    "font_size": 260,
+    "scale": 0.82,
+    "offset_y": 0.52,
+    "opacity": 1.0,
+    "blend_mode": "normal",
+    "color_primary": "#F2EDE4",
+    "color_secondary": "#E86A17",
+    "bloom_boost": 0.48
+  }
+}

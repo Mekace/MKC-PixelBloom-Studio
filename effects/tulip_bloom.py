@@ -626,6 +626,9 @@ class TulipBloomEffect(BaseEffect):
         self._built_key = (str(self.params["palette"]), cnt, pal["petal_mid"])
         self._geometry_dirty = False
 
+    def requires_image(self) -> bool:
+        return False
+
     def on_image_updated(
         self,
         ctx: moderngl.Context,

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "name": "07 • Yıldızlı Gece ASCII Akışı",
+  "effect_id": "ascii_swirl",
+  "effect_params": {
+    "color_mode": "starry_night",
+    "cell_size": 9,
+    "swirl_strength": 1.15,
+    "flow_speed": 0.95,
+    "image_fidelity": 0.58,
+    "brightness": 1.38,
+    "bloom_intensity": 0.55
+  },
+  "bg_mode": "smart_subject",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "9:16 Reels",
+  "intro_mode": 1,
+  "auto_sway": true,
+  "code_overlay": false
+}

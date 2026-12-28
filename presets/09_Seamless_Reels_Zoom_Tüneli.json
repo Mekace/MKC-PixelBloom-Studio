@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "name": "09 • Seamless Reels Zoom Tüneli",
+  "effect_id": "seamless_zoom",
+  "effect_params": {
+    "portal_mode": "auto",
+    "transition_duration": 3.0,
+    "zoom_easing": 3.1,
+    "radial_blur": 0.6,
+    "bloom_bridge": 0.9,
+    "particle_dispersion": 0.9,
+    "loop_tunnel": true
+  },
+  "bg_mode": "smart_subject",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "9:16 Reels",
+  "intro_mode": 1,
+  "auto_sway": false,
+  "code_overlay": false
+}

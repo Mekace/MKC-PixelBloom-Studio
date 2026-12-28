@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
+    QColorDialog,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -27,7 +32,11 @@ from core.image_processor import (
     MIN_POINT_COUNT,
     BackgroundMode,
 )
+from core.live_audio import LiveAudioSourceEntry
+from core.renderer import TypographyOverlayConfig
+from core.text_processor import discover_system_fonts
 from effects.base_effect import BaseEffect, ParamSpec
+from effects.typography_fx import SUB_MODES as TYPO_SUB_MODES
 
 
 class LabeledSlider(QWidget):
@@ -133,10 +142,16 @@ class ControlPanel(QWidget):
     morph_scrub_started = Signal()
     morph_scrub_changed = Signal(float)
     morph_scrub_finished = Signal()
+    morph_item_selected = Signal(int)
+    tunnel_auto_sort_requested = Signal()
+    tunnel_reset_portals_requested = Signal()
     audio_load_requested = Signal()
     audio_clear_requested = Signal()
     audio_mute_toggled = Signal(bool)
     audio_sensitivity_changed = Signal(float)
+    live_audio_toggled = Signal(bool, str)       # (enabled, source_id)
+    live_audio_refresh_requested = Signal()
+    typo_overlay_changed = Signal(object)        # TypographyOverlayConfig
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -254,27 +269,30 @@ class ControlPanel(QWidget):
         divider.setObjectName("Divider")
         self._root_layout.addWidget(divider)
 
-        # --- BÖLÜM 2A: ÇOKLU GEÇİŞ (MORPH) GÖRSELLERİ & ZAMAN ÇİZELGESİ (Morph seçiliyken üstte görünür) ---
+        # --- BÖLÜM 2A: ÇOKLU GÖRSEL LİSTESİ & ZAMAN ÇİZELGESİ (Morph & Seamless Zoom Tunnel) ---
         self._morph_section = QWidget()
         m_lay = QVBoxLayout(self._morph_section)
         m_lay.setContentsMargins(0, 2, 0, 4)
         m_lay.setSpacing(7)
 
-        m_title = QLabel("ÇOKLU GEÇİŞ (MORPH) & ZAMAN ÇİZELGESİ")
-        m_title.setObjectName("SectionTitle")
-        m_lay.addWidget(m_title)
+        self._morph_title_lbl = QLabel("ÇOKLU GEÇİŞ (MORPH) & ZAMAN ÇİZELGESİ")
+        self._morph_title_lbl.setObjectName("SectionTitle")
+        m_lay.addWidget(self._morph_title_lbl)
 
-        m_hint = QLabel("2–5 görsel ekleyin; aralarında 3B Curl Noise ile akıcı geçiş yapılır.")
-        m_hint.setObjectName("MutedHint")
-        m_hint.setWordWrap(True)
-        m_lay.addWidget(m_hint)
+        self._morph_hint_lbl = QLabel("2–5 görsel ekleyin; aralarında 3B Curl Noise ile akıcı geçiş yapılır.")
+        self._morph_hint_lbl.setObjectName("MutedHint")
+        self._morph_hint_lbl.setWordWrap(True)
+        m_lay.addWidget(self._morph_hint_lbl)
 
         self._morph_list = QListWidget()
-        self._morph_list.setFixedHeight(92)
+        self._morph_list.setFixedHeight(104)
         self._morph_list.setStyleSheet(
             "QListWidget { background-color: #161921; border: 1px solid #2A2F3D; border-radius: 6px; padding: 3px; }"
             "QListWidget::item { padding: 3px 6px; border-radius: 4px; }"
             "QListWidget::item:selected { background-color: #3A2010; color: #F2EDE4; }"
+        )
+        self._morph_list.itemDoubleClicked.connect(
+            lambda _item: self.morph_item_selected.emit(self._morph_list.currentRow())
         )
         m_lay.addWidget(self._morph_list)
 
@@ -304,6 +322,37 @@ class ControlPanel(QWidget):
         m_btns.addWidget(self._morph_down_btn)
         m_btns.addWidget(self._morph_del_btn)
         m_lay.addLayout(m_btns)
+
+        # Seamless Zoom Tunnel özel araçları (Auto-Sort + Portal bilgisi & sıfırlama)
+        self._tunnel_tools = QWidget()
+        tt_lay = QVBoxLayout(self._tunnel_tools)
+        tt_lay.setContentsMargins(0, 2, 0, 2)
+        tt_lay.setSpacing(6)
+
+        self._auto_sort_btn = QPushButton("Renk Uyumuna Göre Sırala (Auto-Sort)")
+        self._auto_sort_btn.setObjectName("PrimaryButton")
+        self._auto_sort_btn.setToolTip(
+            "Görsellerin baskın renk paletlerini CIELAB uzayında analiz edip en yumuşak geçiş sırasını otomatik hesaplar."
+        )
+        self._auto_sort_btn.clicked.connect(self.tunnel_auto_sort_requested.emit)
+        tt_lay.addWidget(self._auto_sort_btn)
+
+        portal_row = QHBoxLayout()
+        portal_row.setContentsMargins(0, 0, 0, 0)
+        portal_row.setSpacing(6)
+        self._portal_info_pill = QLabel("Portal: Otomatik (CIELAB)")
+        self._portal_info_pill.setObjectName("StatusPill")
+        self._portal_info_pill.setWordWrap(True)
+        self._reset_portals_btn = QPushButton("Sıfırla")
+        self._reset_portals_btn.setObjectName("GhostButton")
+        self._reset_portals_btn.setToolTip("Manuel seçilen tüm portal noktalarını akıllı otomatik moda sıfırla")
+        self._reset_portals_btn.clicked.connect(self.tunnel_reset_portals_requested.emit)
+        portal_row.addWidget(self._portal_info_pill, 1)
+        portal_row.addWidget(self._reset_portals_btn)
+        tt_lay.addLayout(portal_row)
+
+        self._tunnel_tools.setVisible(False)
+        m_lay.addWidget(self._tunnel_tools)
 
         tl_head = QHBoxLayout()
         tl_head.setContentsMargins(0, 2, 0, 0)
@@ -359,7 +408,101 @@ class ControlPanel(QWidget):
         self._params_layout.setSpacing(8)
         self._root_layout.addWidget(self._params_container)
 
-        # --- BÖLÜM 4: SES TEPKİSİ (AUDIO REACTIVE FFT) ---
+        # --- BÖLÜM 3: KATMAN KOMPOZİTÖRÜ (ÜST METİN / SVG LOGO KATMANI) ---
+        self._typo_overlay_cfg = TypographyOverlayConfig()
+        self._typo_ov_section = QWidget()
+        ov_lay = QVBoxLayout(self._typo_ov_section)
+        ov_lay.setContentsMargins(0, 4, 0, 4)
+        ov_lay.setSpacing(6)
+
+        ov_div = QFrame()
+        ov_div.setObjectName("Divider")
+        ov_lay.addWidget(ov_div)
+
+        ov_title = QLabel("KATMAN KOMPOZİTÖRÜ (ÜST METİN / LOGO)")
+        ov_title.setObjectName("SectionTitle")
+        ov_lay.addWidget(ov_title)
+
+        ov_hint = QLabel("Aktif arka plan efektinin üstüne canlı GPU tipografi veya SVG/PNG logo bindirir.")
+        ov_hint.setObjectName("MutedHint")
+        ov_hint.setWordWrap(True)
+        ov_lay.addWidget(ov_hint)
+
+        self._ov_style_combo = QComboBox()
+        for s_key, s_lbl in TYPO_SUB_MODES:
+            self._ov_style_combo.addItem(s_lbl, s_key)
+        idx_stay = self._ov_style_combo.findData(self._typo_overlay_cfg.sub_mode)
+        if idx_stay >= 0:
+            self._ov_style_combo.setCurrentIndex(idx_stay)
+        self._ov_style_combo.currentIndexChanged.connect(self._emit_typo_overlay_changed)
+        ov_lay.addWidget(self._ov_style_combo)
+
+        self._ov_text_edit = QLineEdit(self._typo_overlay_cfg.text_content)
+        self._ov_text_edit.setPlaceholderText("Üst katman yazısı (örn. PIXELBLOOM)")
+        self._ov_text_timer = QTimer(self)
+        self._ov_text_timer.setSingleShot(True)
+        self._ov_text_timer.setInterval(180)
+        self._ov_text_timer.timeout.connect(self._emit_typo_overlay_changed)
+        self._ov_text_edit.textChanged.connect(self._ov_text_timer.start)
+        ov_lay.addWidget(self._ov_text_edit)
+
+        ov_logo_row = QHBoxLayout()
+        ov_logo_row.setContentsMargins(0, 0, 0, 0)
+        ov_logo_row.setSpacing(5)
+        self._ov_logo_btn = QPushButton("Üst Katman SVG / PNG Logo...")
+        self._ov_logo_btn.clicked.connect(self._pick_overlay_logo)
+        self._ov_logo_clear_btn = QPushButton("×")
+        self._ov_logo_clear_btn.setObjectName("GhostButton")
+        self._ov_logo_clear_btn.setFixedWidth(28)
+        self._ov_logo_clear_btn.setVisible(False)
+        self._ov_logo_clear_btn.clicked.connect(self._clear_overlay_logo)
+        ov_logo_row.addWidget(self._ov_logo_btn, 1)
+        ov_logo_row.addWidget(self._ov_logo_clear_btn)
+        ov_lay.addLayout(ov_logo_row)
+
+        self._ov_scale_slider = LabeledSlider(
+            label="Katman Ölçeği",
+            min_val=0.25,
+            max_val=1.40,
+            step=0.02,
+            default=self._typo_overlay_cfg.scale,
+            decimals=2,
+        )
+        self._ov_scale_slider.value_changed.connect(lambda _v: self._emit_typo_overlay_changed())
+        ov_lay.addWidget(self._ov_scale_slider)
+
+        self._ov_y_slider = LabeledSlider(
+            label="Dikey Konum (Y)",
+            min_val=-0.75,
+            max_val=0.75,
+            step=0.02,
+            default=self._typo_overlay_cfg.offset_y,
+            decimals=2,
+        )
+        self._ov_y_slider.value_changed.connect(lambda _v: self._emit_typo_overlay_changed())
+        ov_lay.addWidget(self._ov_y_slider)
+
+        self._ov_opacity_slider = LabeledSlider(
+            label="Opaklık / Parlaklık",
+            min_val=0.20,
+            max_val=1.35,
+            step=0.05,
+            default=self._typo_overlay_cfg.opacity,
+            decimals=2,
+        )
+        self._ov_opacity_slider.value_changed.connect(lambda _v: self._emit_typo_overlay_changed())
+        ov_lay.addWidget(self._ov_opacity_slider)
+
+        self._ov_blend_combo = QComboBox()
+        self._ov_blend_combo.addItem("Harmanlama: Net Ön Katman", "normal")
+        self._ov_blend_combo.addItem("Harmanlama: Işıltılı Ekleme (Add)", "add")
+        self._ov_blend_combo.currentIndexChanged.connect(self._emit_typo_overlay_changed)
+        ov_lay.addWidget(self._ov_blend_combo)
+
+        self._typo_ov_section.setVisible(False)
+        self._root_layout.addWidget(self._typo_ov_section)
+
+        # --- BÖLÜM 4: SES TEPKİSİ (AUDIO REACTIVE FFT & CANLI MİKROFON / SİSTEM SESİ) ---
         audio_div = QFrame()
         audio_div.setObjectName("Divider")
         self._root_layout.addWidget(audio_div)
@@ -388,6 +531,30 @@ class ControlPanel(QWidget):
         audio_btns.addWidget(self._audio_mute_btn)
         audio_btns.addWidget(self._audio_clear_btn)
         self._root_layout.addLayout(audio_btns)
+
+        # Canlı Mikrofon / Sistem Sesi yakalama satırı
+        live_src_row = QHBoxLayout()
+        live_src_row.setContentsMargins(0, 2, 0, 0)
+        live_src_row.setSpacing(5)
+        self._live_audio_combo = QComboBox()
+        self._live_audio_combo.setToolTip("Canlı ses tepkisi için Sistem Sesi (Monitor) veya Mikrofon seçin.")
+        self._live_audio_refresh_btn = QPushButton("↻")
+        self._live_audio_refresh_btn.setObjectName("GhostButton")
+        self._live_audio_refresh_btn.setFixedWidth(28)
+        self._live_audio_refresh_btn.setToolTip("Ses giriş cihazlarını yeniden tara")
+        self._live_audio_refresh_btn.clicked.connect(self.live_audio_refresh_requested.emit)
+        live_src_row.addWidget(self._live_audio_combo, 1)
+        live_src_row.addWidget(self._live_audio_refresh_btn)
+        self._root_layout.addLayout(live_src_row)
+
+        self._live_audio_btn = QPushButton("Canlı Mikrofon / Sistem Sesi Dinle")
+        self._live_audio_btn.setCheckable(True)
+        self._live_audio_btn.setChecked(False)
+        self._live_audio_btn.setToolTip(
+            "Dosya yüklemeden bilgisayarınızda çalan müziğe veya mikrofona gerçek zamanlı 60 FPS tepki verin."
+        )
+        self._live_audio_btn.toggled.connect(self._on_live_audio_btn_toggled)
+        self._root_layout.addWidget(self._live_audio_btn)
 
         self._audio_status_pill = QLabel("Ses yüklü değil (sürükleyip bırakabilirsiniz)")
         self._audio_status_pill.setObjectName("StatusPill")
@@ -492,7 +659,23 @@ class ControlPanel(QWidget):
         """Seçili efektin ParamSpec listesinden tüm arayüz kontrollerini otomatik üretir."""
         self._fx_title_lbl.setText(f"EFEKT: {effect.display_name.upper()}")
         self._fx_desc_lbl.setText(effect.description)
-        self._morph_section.setVisible(effect.effect_id == "multi_morph")
+        is_morph = effect.effect_id == "multi_morph"
+        is_tunnel = effect.effect_id == "seamless_zoom"
+        self._morph_section.setVisible(is_morph or is_tunnel)
+        self._tunnel_tools.setVisible(is_tunnel)
+        if is_tunnel:
+            self._morph_title_lbl.setText("SEAMLESS ZOOM TUNNEL (2–10 FOTOĞRAF)")
+            self._morph_hint_lbl.setText(
+                "2–10 fotoğraf ekleyin; çift tıklayarak fotoğrafa atlayıp Manuel modda ekrana tıklayarak portalı seçebilirsiniz."
+            )
+            self._morph_add_btn.setEnabled(self._morph_list.count() < 10)
+            self._auto_sort_btn.setEnabled(self._morph_list.count() >= 2)
+        elif is_morph:
+            self._morph_title_lbl.setText("ÇOKLU GEÇİŞ (MORPH) & ZAMAN ÇİZELGESİ")
+            self._morph_hint_lbl.setText(
+                "2–5 görsel ekleyin; aralarında 3B Curl Noise ile akıcı geçiş yapılır."
+            )
+            self._morph_add_btn.setEnabled(self._morph_list.count() < 5)
 
         # Mevcut widget'ları temizle
         while self._params_layout.count():
@@ -503,11 +686,257 @@ class ControlPanel(QWidget):
         self._param_widgets.clear()
 
         for spec in effect.param_specs:
-            widget = self._create_widget_for_spec(spec, effect.get_param(spec.key, spec.default))
+            widget = self._create_widget_for_spec(
+                spec, effect.get_param(spec.key, spec.default), effect_id=effect.effect_id
+            )
             self._params_layout.addWidget(widget)
             self._param_widgets[spec.key] = widget
 
-    def _create_widget_for_spec(self, spec: ParamSpec, current_value: Any) -> QWidget:
+        if effect.effect_id == "typography_fx":
+            self._update_typography_visibility(
+                sub_mode=str(effect.get_param("sub_mode", "text_morph")),
+                color_mode=str(effect.get_param("color_mode", "gradient_2")),
+                source_mode=str(effect.get_param("source_mode", "text")),
+            )
+        self._typo_ov_section.setVisible(
+            self._typo_overlay_cfg.enabled and effect.effect_id != "typography_fx"
+        )
+
+    def _update_typography_visibility(
+        self, sub_mode: str, color_mode: str, source_mode: str = "text"
+    ) -> None:
+        """Typography FX alt moduna, kaynak moduna (Metin/Logo) ve renk moduna göre kontrolleri dinamik gösterir."""
+        styled_modes = {
+            "plasma_aura",
+            "glass_chrome",
+            "holo_foil",
+            "haze_rays",
+            "halftone_inky",
+            "silver_chrome",
+            "acid_melt",
+        }
+        chrome_modes = {"glass_chrome", "holo_foil", "silver_chrome"}
+        mode_specific: dict[str, set[str]] = {
+            "particle_count": {"text_morph", "image_to_text"},
+            "particle_size": {"text_morph", "image_to_text"},
+            "image_morph_pattern": {"image_to_text"},
+            "turbulence": {"text_morph", "image_to_text", "liquid_smoke", "plasma_aura"},
+            "streak_length": {"kinetic_streaks"},
+            "streak_angle": {"kinetic_streaks"},
+            "glitch_strength": {"kinetic_streaks"},
+            "flow_dir": {"liquid_smoke"},
+            "dissolve_thresh": {"liquid_smoke"},
+            "decode_dir": {"scramble_decode"},
+            "crt_scanlines": {"scramble_decode"},
+            "bevel_depth": chrome_modes,
+            "ray_length": {"haze_rays", "halftone_inky"},
+            "ray_angle": {"haze_rays"},
+            "halftone_density": {"halftone_inky"},
+            "melt_amount": {"acid_melt"},
+            "light_speed": styled_modes,
+            "grain_dust": {"plasma_aura", "glass_chrome", "holo_foil", "silver_chrome", "acid_melt"},
+        }
+        for key, allowed in mode_specific.items():
+            w = self._param_widgets.get(key)
+            if w is not None:
+                w.setVisible(sub_mode in allowed)
+
+        # Logo-only modda harf aralığı / satır aralığı / hizalama / font seçici gizlenir (font_size logo ölçeğini kontrol eder)
+        show_text_controls = source_mode != "logo"
+        for tkey in ("text_content", "font_path", "tracking", "line_spacing", "text_align"):
+            tw = self._param_widgets.get(tkey)
+            if tw is not None:
+                tw.setVisible(show_text_controls)
+
+        uses_custom_colors = sub_mode not in styled_modes
+        w_cm = self._param_widgets.get("color_mode")
+        w_c1 = self._param_widgets.get("color_primary")
+        w_c2 = self._param_widgets.get("color_secondary")
+        if w_cm is not None:
+            w_cm.setVisible(uses_custom_colors)
+        if w_c1 is not None:
+            w_c1.setVisible(uses_custom_colors and color_mode != "image")
+        if w_c2 is not None:
+            w_c2.setVisible(uses_custom_colors and color_mode in ("gradient_2", "gradient_3"))
+
+    def _create_widget_for_spec(
+        self, spec: ParamSpec, current_value: Any, effect_id: str = ""
+    ) -> QWidget:
+        # Typography FX özel zengin kontrolleri: SVG/PNG logo yükleyici, çok satırlı metin, font seçici + yükle, renk seçici
+        if effect_id == "typography_fx" and spec.key == "logo_path":
+            box = QWidget()
+            lay = QVBoxLayout(box)
+            lay.setContentsMargins(0, 2, 0, 4)
+            lay.setSpacing(4)
+            lbl = QLabel("Vektör SVG / PNG Logo (Opsiyonel)")
+            lbl.setObjectName("ParamLabel")
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(5)
+            cur_p = str(current_value or "")
+            pick_btn = QPushButton(
+                f"Logo: {Path(cur_p).name[:22]}" if (cur_p and Path(cur_p).is_file()) else "SVG / PNG Logo Yükle..."
+            )
+            pick_btn.setToolTip("Vektör .svg veya şeffaf .png/.webp logo yükleyip tüm 12 GPU stilini uygulayın.")
+            clr_btn = QPushButton("×")
+            clr_btn.setObjectName("GhostButton")
+            clr_btn.setFixedWidth(28)
+            clr_btn.setVisible(bool(cur_p and Path(cur_p).is_file()))
+
+            def _pick_logo(_checked=False, b=pick_btn, cb=clr_btn, k=spec.key) -> None:
+                chosen, _ = QFileDialog.getOpenFileName(
+                    self,
+                    "SVG veya PNG Logo Seç",
+                    str(Path.home()),
+                    "Logolar (*.svg *.png *.webp *.jpg *.jpeg);;Tüm Dosyalar (*)",
+                )
+                if not chosen or not Path(chosen).is_file():
+                    return
+                b.setText(f"Logo: {Path(chosen).name[:22]}")
+                cb.setVisible(True)
+                self.effect_param_changed.emit(k, chosen)
+                # Kaynak modu "text" ise kullanıcı logoyu hemen görsün diye otomatik "logo" yap
+                sm_w = self._param_widgets.get("source_mode")
+                sm_c = sm_w.findChild(QComboBox) if sm_w else None
+                if sm_c is not None and str(sm_c.currentData()) == "text":
+                    idx_l = sm_c.findData("logo")
+                    if idx_l >= 0:
+                        sm_c.setCurrentIndex(idx_l)
+
+            def _clear_logo(_checked=False, b=pick_btn, cb=clr_btn, k=spec.key) -> None:
+                b.setText("SVG / PNG Logo Yükle...")
+                cb.setVisible(False)
+                self.effect_param_changed.emit(k, "")
+                sm_w = self._param_widgets.get("source_mode")
+                sm_c = sm_w.findChild(QComboBox) if sm_w else None
+                if sm_c is not None:
+                    idx_t = sm_c.findData("text")
+                    if idx_t >= 0:
+                        sm_c.setCurrentIndex(idx_t)
+
+            pick_btn.clicked.connect(_pick_logo)
+            clr_btn.clicked.connect(_clear_logo)
+            row.addWidget(pick_btn, 1)
+            row.addWidget(clr_btn)
+            lay.addWidget(lbl)
+            lay.addLayout(row)
+            return box
+
+        if effect_id == "typography_fx" and spec.key == "text_content":
+            box = QWidget()
+            lay = QVBoxLayout(box)
+            lay.setContentsMargins(0, 2, 0, 4)
+            lay.setSpacing(4)
+            lbl = QLabel("Metin Sahneleri (Her satır yeni cümle / blok için ---)")
+            lbl.setObjectName("ParamLabel")
+            lbl.setWordWrap(True)
+            edit = QPlainTextEdit(str(current_value))
+            edit.setFixedHeight(92)
+            edit.setStyleSheet(
+                "QPlainTextEdit { background-color: #161921; border: 1px solid #2A2F3D; "
+                "border-radius: 6px; padding: 6px; color: #F2EDE4; font-size: 12px; }"
+            )
+            debounce = QTimer(edit)
+            debounce.setSingleShot(True)
+            debounce.setInterval(220)
+            debounce.timeout.connect(
+                lambda e=edit, k=spec.key: self.effect_param_changed.emit(k, e.toPlainText())
+            )
+            edit.textChanged.connect(debounce.start)
+            lay.addWidget(lbl)
+            lay.addWidget(edit)
+            return box
+
+        if effect_id == "typography_fx" and spec.key == "font_path":
+            box = QWidget()
+            lay = QVBoxLayout(box)
+            lay.setContentsMargins(0, 2, 0, 4)
+            lay.setSpacing(4)
+            lbl = QLabel("Font Seçimi (UTF-8 / Türkçe)")
+            lbl.setObjectName("ParamLabel")
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(6)
+            combo = QComboBox()
+            cur_path = str(current_value or "")
+            fonts = discover_system_fonts()
+            found_cur = False
+            for fe in fonts:
+                combo.addItem(fe.name, fe.path)
+                if cur_path and fe.path == cur_path:
+                    found_cur = True
+            if cur_path and not found_cur and Path(cur_path).is_file():
+                combo.insertItem(0, f"Özel: {Path(cur_path).stem}", cur_path)
+            idx = combo.findData(cur_path)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+            combo.currentIndexChanged.connect(
+                lambda _i, c=combo, k=spec.key: self.effect_param_changed.emit(k, str(c.currentData() or ""))
+            )
+
+            load_btn = QPushButton("Font Yükle")
+            load_btn.setToolTip("Dışarıdan özel .ttf veya .otf font dosyası seç")
+
+            def _pick_font(_checked=False, c=combo, k=spec.key) -> None:
+                chosen, _ = QFileDialog.getOpenFileName(
+                    self,
+                    "Font Dosyası Seç (.ttf / .otf)",
+                    str(Path.home()),
+                    "Font Dosyaları (*.ttf *.otf *.TTF *.OTF);;Tüm Dosyalar (*)",
+                )
+                if not chosen or not Path(chosen).is_file():
+                    return
+                existing = c.findData(chosen)
+                if existing < 0:
+                    c.insertItem(0, f"Özel: {Path(chosen).stem}", chosen)
+                    c.setCurrentIndex(0)
+                else:
+                    c.setCurrentIndex(existing)
+                self.effect_param_changed.emit(k, chosen)
+
+            load_btn.clicked.connect(_pick_font)
+            row.addWidget(combo, 1)
+            row.addWidget(load_btn)
+            lay.addWidget(lbl)
+            lay.addLayout(row)
+            return box
+
+        if effect_id == "typography_fx" and spec.key in ("color_primary", "color_secondary"):
+            box = QWidget()
+            lay = QHBoxLayout(box)
+            lay.setContentsMargins(0, 2, 0, 4)
+            lay.setSpacing(8)
+            lbl = QLabel(spec.label)
+            lbl.setObjectName("ParamLabel")
+            btn = QPushButton(str(current_value).upper())
+            btn.setFixedWidth(104)
+            state_hex = [str(current_value).upper()]
+
+            def _style_swatch(hx: str, b=btn) -> None:
+                col = QColor(hx)
+                lum = 0.299 * col.red() + 0.587 * col.green() + 0.114 * col.blue() if col.isValid() else 128
+                fg = "#0B0C10" if lum > 140 else "#F2EDE4"
+                b.setText(hx.upper())
+                b.setStyleSheet(
+                    f"QPushButton {{ background-color: {hx}; color: {fg}; border: 1px solid #3A4052; "
+                    f"border-radius: 6px; padding: 4px 8px; font-weight: 600; }}"
+                )
+
+            _style_swatch(state_hex[0])
+
+            def _pick_color(_checked=False, k=spec.key) -> None:
+                chosen = QColorDialog.getColor(QColor(state_hex[0]), self, f"{spec.label} Seç")
+                if chosen.isValid():
+                    hx = chosen.name().upper()
+                    state_hex[0] = hx
+                    _style_swatch(hx)
+                    self.effect_param_changed.emit(k, hx)
+
+            btn.clicked.connect(_pick_color)
+            lay.addWidget(lbl, 1)
+            lay.addWidget(btn)
+            return box
+
         if spec.param_type in ("float", "int"):
             slider = LabeledSlider(
                 label=spec.label,
@@ -518,6 +947,7 @@ class ControlPanel(QWidget):
                 decimals=0 if spec.param_type == "int" else spec.decimals,
                 unit=spec.unit,
                 tooltip=spec.tooltip,
+                thousands_sep=(spec.max_val >= 10_000),
             )
             if spec.param_type == "int":
                 slider.value_changed.connect(
@@ -550,9 +980,24 @@ class ControlPanel(QWidget):
             idx = combo.findData(current_value)
             if idx >= 0:
                 combo.setCurrentIndex(idx)
-            combo.currentIndexChanged.connect(
-                lambda _i, c=combo, k=spec.key: self.effect_param_changed.emit(k, c.currentData())
-            )
+
+            def _on_choice_changed(_i: int, c=combo, k=spec.key, eid=effect_id) -> None:
+                val = c.currentData()
+                self.effect_param_changed.emit(k, val)
+                if eid == "typography_fx" and k in ("sub_mode", "color_mode", "source_mode"):
+                    sub_w = self._param_widgets.get("sub_mode")
+                    col_w = self._param_widgets.get("color_mode")
+                    src_w = self._param_widgets.get("source_mode")
+                    sub_c = sub_w.findChild(QComboBox) if sub_w else None
+                    col_c = col_w.findChild(QComboBox) if col_w else None
+                    src_c = src_w.findChild(QComboBox) if src_w else None
+                    self._update_typography_visibility(
+                        sub_mode=str(sub_c.currentData() if sub_c else "text_morph"),
+                        color_mode=str(col_c.currentData() if col_c else "gradient_2"),
+                        source_mode=str(src_c.currentData() if src_c else "text"),
+                    )
+
+            combo.currentIndexChanged.connect(_on_choice_changed)
             lay.addWidget(lbl)
             lay.addWidget(combo)
             return box
@@ -591,13 +1036,27 @@ class ControlPanel(QWidget):
         parent_layout.addLayout(row)
         return bar
 
-    def set_morph_items(self, names: list[str], selected_row: int = -1) -> None:
+    def set_morph_items(
+        self, names: list[str], selected_row: int = -1, max_items: int = 5
+    ) -> None:
         self._morph_list.clear()
         for idx, name in enumerate(names, start=1):
             self._morph_list.addItem(f"{idx}. {name}")
         if 0 <= selected_row < len(names):
             self._morph_list.setCurrentRow(selected_row)
-        self._morph_add_btn.setEnabled(len(names) < 5)
+        self._morph_add_btn.setEnabled(len(names) < max_items)
+        self._auto_sort_btn.setEnabled(len(names) >= 2)
+
+    def update_tunnel_portal_info(
+        self, stage_idx: int, u: float, v: float, is_manual: bool, manual_mode: bool
+    ) -> None:
+        px = int(round(u * 100.0))
+        py = int(round((1.0 - v) * 100.0))
+        if manual_mode:
+            tag = "Manuel" if is_manual else "Tıklayarak seç"
+        else:
+            tag = "Otomatik CIELAB"
+        self._portal_info_pill.setText(f"Portal #{stage_idx + 1}: ({px}%, {py}%) • {tag}")
 
     def update_morph_timeline(
         self, idx_a: int, idx_b: int, morph_t: float, norm: float, total_dur: float
@@ -652,3 +1111,102 @@ class ControlPanel(QWidget):
         self._bass_bar.setValue(int(max(0.0, min(1.0, bass)) * 100))
         self._mid_bar.setValue(int(max(0.0, min(1.0, mid)) * 100))
         self._treble_bar.setValue(int(max(0.0, min(1.0, treble)) * 100))
+
+    # ------------------------------------------------------------------
+    # Canlı Mikrofon / Sistem Sesi & Katman Kompozitörü Yardımcıları
+    # ------------------------------------------------------------------
+    def set_live_audio_sources(self, sources: list[LiveAudioSourceEntry]) -> None:
+        prev_id = str(self._live_audio_combo.currentData() or "")
+        self._live_audio_combo.blockSignals(True)
+        self._live_audio_combo.clear()
+        if not sources:
+            self._live_audio_combo.addItem("Canlı ses cihazı bulunamadı", "")
+            self._live_audio_btn.setEnabled(False)
+        else:
+            for src in sources:
+                self._live_audio_combo.addItem(src.label, src.source_id)
+            self._live_audio_btn.setEnabled(True)
+            idx = self._live_audio_combo.findData(prev_id)
+            if idx >= 0:
+                self._live_audio_combo.setCurrentIndex(idx)
+        self._live_audio_combo.blockSignals(False)
+
+    def set_live_audio_active(self, active: bool) -> None:
+        self._live_audio_btn.blockSignals(True)
+        self._live_audio_btn.setChecked(active)
+        self._live_audio_btn.setText(
+            "● Canlı Ses Aktif (Durdur)" if active else "Canlı Mikrofon / Sistem Sesi Dinle"
+        )
+        self._live_audio_btn.blockSignals(False)
+
+    def _on_live_audio_btn_toggled(self, checked: bool) -> None:
+        src_id = str(self._live_audio_combo.currentData() or "")
+        self._live_audio_btn.setText(
+            "● Canlı Ses Aktif (Durdur)" if checked else "Canlı Mikrofon / Sistem Sesi Dinle"
+        )
+        self.live_audio_toggled.emit(bool(checked), src_id)
+
+    def set_typo_overlay_config(
+        self, cfg: TypographyOverlayConfig, active_effect_id: str = ""
+    ) -> None:
+        """Katman Kompozitörü arayüzünü verilen yapılandırmayla senkronlar."""
+        self._typo_overlay_cfg = cfg.copy()
+        self._typo_ov_section.setVisible(
+            bool(cfg.enabled) and active_effect_id != "typography_fx"
+        )
+        self._ov_style_combo.blockSignals(True)
+        idx = self._ov_style_combo.findData(cfg.sub_mode)
+        if idx >= 0:
+            self._ov_style_combo.setCurrentIndex(idx)
+        self._ov_style_combo.blockSignals(False)
+
+        self._ov_text_edit.blockSignals(True)
+        self._ov_text_edit.setText(cfg.text_content)
+        self._ov_text_edit.blockSignals(False)
+
+        has_logo = bool(cfg.logo_path and Path(cfg.logo_path).is_file())
+        self._ov_logo_btn.setText(
+            f"Logo: {Path(cfg.logo_path).name[:22]}" if has_logo else "Üst Katman SVG / PNG Logo..."
+        )
+        self._ov_logo_clear_btn.setVisible(has_logo)
+
+        self._ov_scale_slider.set_value(cfg.scale, emit=False)
+        self._ov_y_slider.set_value(cfg.offset_y, emit=False)
+        self._ov_opacity_slider.set_value(cfg.opacity, emit=False)
+
+        self._ov_blend_combo.blockSignals(True)
+        b_idx = self._ov_blend_combo.findData(cfg.blend_mode)
+        if b_idx >= 0:
+            self._ov_blend_combo.setCurrentIndex(b_idx)
+        self._ov_blend_combo.blockSignals(False)
+
+    def _pick_overlay_logo(self) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(
+            self,
+            "Üst Katman İçin SVG / PNG Logo Seç",
+            str(Path.home()),
+            "Logolar (*.svg *.png *.webp *.jpg *.jpeg);;Tüm Dosyalar (*)",
+        )
+        if not chosen or not Path(chosen).is_file():
+            return
+        self._typo_overlay_cfg.logo_path = chosen
+        self._typo_overlay_cfg.source_mode = "logo"
+        self._ov_logo_btn.setText(f"Logo: {Path(chosen).name[:22]}")
+        self._ov_logo_clear_btn.setVisible(True)
+        self._emit_typo_overlay_changed()
+
+    def _clear_overlay_logo(self) -> None:
+        self._typo_overlay_cfg.logo_path = ""
+        self._typo_overlay_cfg.source_mode = "text"
+        self._ov_logo_btn.setText("Üst Katman SVG / PNG Logo...")
+        self._ov_logo_clear_btn.setVisible(False)
+        self._emit_typo_overlay_changed()
+
+    def _emit_typo_overlay_changed(self) -> None:
+        self._typo_overlay_cfg.sub_mode = str(self._ov_style_combo.currentData() or "glass_chrome")
+        self._typo_overlay_cfg.text_content = self._ov_text_edit.text().strip() or "PIXELBLOOM"
+        self._typo_overlay_cfg.scale = float(self._ov_scale_slider.value())
+        self._typo_overlay_cfg.offset_y = float(self._ov_y_slider.value())
+        self._typo_overlay_cfg.opacity = float(self._ov_opacity_slider.value())
+        self._typo_overlay_cfg.blend_mode = str(self._ov_blend_combo.currentData() or "normal")
+        self.typo_overlay_changed.emit(self._typo_overlay_cfg.copy())

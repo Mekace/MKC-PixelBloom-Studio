@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "name": "01 • 10 ZONE Plazma Neon",
+  "effect_id": "typography_fx",
+  "effect_params": {
+    "sub_mode": "plasma_aura",
+    "source_mode": "text",
+    "text_content": "10 ZONE\nPIXELBLOOM",
+    "font_size": 290,
+    "turbulence": 1.05,
+    "light_speed": 0.9,
+    "grain_dust": 0.65,
+    "bloom_intensity": 0.68,
+    "bg_mode": "black"
+  },
+  "bg_mode": "brightness",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "16:9 Yatay",
+  "intro_mode": 1,
+  "auto_sway": false,
+  "code_overlay": false
+}

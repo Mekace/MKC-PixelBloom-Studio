@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from core.audio_analyzer import AudioTrackData
 from core.exporter import ExportConfig, ExportFormat, ExportWorker
 from core.image_processor import ProcessedImage
-from core.renderer import CameraState
+from core.renderer import CameraState, TypographyOverlayConfig
 from effects.base_effect import DEFAULT_INTRO_MODE
 
 RESOLUTION_PRESETS: dict[str, list[tuple[str, int, int]]] = {
@@ -83,7 +83,7 @@ class ExportDialog(QDialog):
 
     def __init__(
         self,
-        image: ProcessedImage,
+        image: Optional[ProcessedImage],
         effect_id: str,
         effect_params: dict,
         camera: CameraState,
@@ -93,9 +93,12 @@ class ExportDialog(QDialog):
         intro_mode: int = DEFAULT_INTRO_MODE,
         code_overlay: bool = False,
         morph_images: Optional[list[ProcessedImage]] = None,
+        tunnel_images: Optional[list[ProcessedImage]] = None,
+        tunnel_manual_portals: Optional[dict[int, tuple[float, float]]] = None,
         recommended_duration: Optional[float] = None,
         audio_track: Optional[AudioTrackData] = None,
         audio_sensitivity: float = 1.2,
+        typo_overlay: Optional[TypographyOverlayConfig] = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -113,8 +116,11 @@ class ExportDialog(QDialog):
         self._intro_mode = int(intro_mode)
         self._code_overlay = bool(code_overlay)
         self._morph_images = list(morph_images) if morph_images else None
+        self._tunnel_images = list(tunnel_images) if tunnel_images else None
+        self._tunnel_manual_portals = dict(tunnel_manual_portals) if tunnel_manual_portals else None
         self._audio_track = audio_track
         self._audio_sensitivity = float(audio_sensitivity)
+        self._typo_overlay = typo_overlay.copy() if typo_overlay is not None else None
         self._worker: Optional[ExportWorker] = None
 
         layout = QVBoxLayout(self)
@@ -164,12 +170,12 @@ class ExportDialog(QDialog):
         anim_form.setSpacing(10)
 
         self._dur_spin = QDoubleSpinBox()
-        self._dur_spin.setRange(1.0, 60.0)
+        self._dur_spin.setRange(1.0, 120.0)
         self._dur_spin.setSingleStep(0.5)
         self._dur_spin.setDecimals(1)
         self._dur_spin.setSuffix(" sn")
         default_dur = (
-            max(1.0, min(60.0, float(recommended_duration)))
+            max(1.0, min(120.0, float(recommended_duration)))
             if recommended_duration is not None
             else 6.0
         )
@@ -202,6 +208,16 @@ class ExportDialog(QDialog):
         self._code_overlay_chk = QCheckBox("Viral Kod / Terminal Çerçevesini çıktıya ekle")
         self._code_overlay_chk.setChecked(self._code_overlay)
         form.addRow("", self._code_overlay_chk)
+
+        self._typo_overlay_chk = QCheckBox("Üst Metin / SVG Logo Katmanını çıktıya dahil et")
+        has_typo_ov = bool(
+            self._typo_overlay is not None
+            and self._typo_overlay.enabled
+            and self._effect_id != "typography_fx"
+        )
+        self._typo_overlay_chk.setChecked(has_typo_ov)
+        self._typo_overlay_chk.setVisible(has_typo_ov)
+        form.addRow("", self._typo_overlay_chk)
 
         form.addRow(self._anim_widget)
 
@@ -260,10 +276,10 @@ class ExportDialog(QDialog):
         return raw if isinstance(raw, ExportFormat) else ExportFormat(str(raw))
 
     def _default_output_path(self, fmt: ExportFormat) -> str:
-        stem = Path(self._image.source_path).stem
+        stem = Path(self._image.source_path).stem if self._image is not None else "pixelbloom"
         out_dir = Path.home() / "Downloads"
         if not out_dir.exists():
-            out_dir = Path(self._image.source_path).parent
+            out_dir = Path(self._image.source_path).parent if self._image is not None else Path.home()
         return str(out_dir / f"{stem}_{self._effect_id}.{fmt.value}")
 
     def _on_res_preset_changed(self) -> None:
@@ -302,7 +318,12 @@ class ExportDialog(QDialog):
             self._fps_combo.addItem("24 FPS (Sinematik)", 24)
             self._status_lbl.setText("Animasyonlu WebP: GIF gibi sonsuz döngü, 16M renk ve ~2–4 MB boyut.")
         else:
-            self._status_lbl.setText("")
+            if self._effect_params.get("bg_mode") == "transparent":
+                self._status_lbl.setText(
+                    "Şeffaf Alpha (RGBA) aktif: Video editörleri için şeffaf arka planlı PNG kaydedilecek."
+                )
+            else:
+                self._status_lbl.setText("")
 
         current_text = self._path_edit.text().strip()
         if not current_text:
@@ -362,9 +383,16 @@ class ExportDialog(QDialog):
             code_overlay=bool(self._code_overlay_chk.isChecked()),
             gif_profile=str(self._gif_profile_combo.currentData() or "balanced"),
             morph_images=self._morph_images,
+            tunnel_images=self._tunnel_images,
+            tunnel_manual_portals=self._tunnel_manual_portals,
             audio_track=self._audio_track,
             audio_sensitivity=self._audio_sensitivity,
             include_audio_in_mp4=bool(self._audio_mux_chk.isChecked() and self._audio_track is not None),
+            typo_overlay=(
+                self._typo_overlay.copy()
+                if (self._typo_overlay is not None and self._typo_overlay_chk.isChecked())
+                else None
+            ),
         )
 
         self._set_running_state(True)

@@ -30,10 +30,13 @@ from core.image_processor import (
     MultiImageProcessWorker,
     ProcessedImage,
 )
+from core.live_audio import LiveAudioEngine, LiveAudioSourceEntry, discover_live_audio_sources
 from core.preset_manager import PresetData, PresetManager
-from core.renderer import ASPECT_PRESETS
-from effects import EFFECT_CLASSES, MultiImageMorphEffect
+from core.renderer import ASPECT_PRESETS, TypographyOverlayConfig
+from effects import EFFECT_CLASSES, MultiImageMorphEffect, SeamlessZoomTunnelEffect, TypographyFXEffect
 from effects.base_effect import INTRO_MODES
+from effects.seamless_zoom import MAX_TUNNEL_IMAGES, auto_sort_images_by_cielab
+from ui.batch_export_dialog import BatchExportDialog
 from ui.control_panel import ControlPanel
 from ui.export_dialog import ExportDialog
 from ui.gl_viewport import GLViewport
@@ -65,16 +68,20 @@ class MainWindow(QMainWindow):
         self._morph_images: list[ProcessedImage] = []
         self._morph_request_counter: int = 0
 
-        # Faz 3: Ses Tepkisi (AudioReactive) + Canlı QMediaPlayer
+        # Faz 3 & 9: Ses Tepkisi (AudioReactive FFT + QMediaPlayer + Canlı Mikrofon/Sistem Sesi)
         self._audio_track: Optional[AudioTrackData] = None
         self._media_player = None
         self._audio_output = None
+        self._live_audio = LiveAudioEngine(self)
+        self._live_audio_sources: list[LiveAudioSourceEntry] = []
+        self._typo_overlay_cfg = TypographyOverlayConfig()
         self._init_audio_player()
 
         self._build_ui()
         self._connect_signals()
         self._setup_shortcuts()
         self._refresh_presets()
+        self._refresh_live_audio_sources()
 
     def _init_audio_player(self) -> None:
         try:
@@ -176,6 +183,15 @@ class MainWindow(QMainWindow):
         self._code_overlay_btn.setToolTip("Üst terminal + alt canlı yazılan GLSL kod panelini aç/kapat (Export'a dahil)")
         top_lay.addWidget(self._code_overlay_btn)
 
+        # Katman Kompozitörü: Üst Metin / SVG Logo Katmanı
+        self._typo_overlay_btn = QPushButton("Metin Katmanı")
+        self._typo_overlay_btn.setCheckable(True)
+        self._typo_overlay_btn.setChecked(False)
+        self._typo_overlay_btn.setToolTip(
+            "Aktif arka plan efektinin üstüne canlı GPU Tipografi veya SVG Logo katmanı bindir (Export'a dahil)"
+        )
+        top_lay.addWidget(self._typo_overlay_btn)
+
         # Kamera Sıfırla
         self._cam_reset_btn = QPushButton("Sıfırla")
         self._cam_reset_btn.setObjectName("GhostButton")
@@ -184,10 +200,15 @@ class MainWindow(QMainWindow):
 
         top_lay.addStretch(1)
 
+        # Toplu (Batch) Dışa Aktar Butonu
+        self._batch_btn = QPushButton("Toplu")
+        self._batch_btn.setToolTip("Toplu (Batch) Dışa Aktar: Çoklu Preset, Çoklu Görsel veya Çoklu Metin Satırı")
+        top_lay.addWidget(self._batch_btn)
+
         # Export Butonu
         self._export_btn = QPushButton("Export")
         self._export_btn.setObjectName("PrimaryButton")
-        self._export_btn.setMinimumWidth(96)
+        self._export_btn.setMinimumWidth(88)
         self._export_btn.setEnabled(False)
         self._export_btn.setToolTip("Yüksek çözünürlüklü PNG / MP4 / GIF çıktısı al")
         top_lay.addWidget(self._export_btn)
@@ -263,16 +284,21 @@ class MainWindow(QMainWindow):
         self._intro_btn.clicked.connect(self._on_replay_intro)
         self._sway_btn.toggled.connect(self._viewport.set_auto_sway)
         self._code_overlay_btn.toggled.connect(self._viewport.set_code_overlay)
+        self._typo_overlay_btn.toggled.connect(self._on_typo_overlay_toggled)
         self._cam_reset_btn.clicked.connect(self._viewport.reset_camera)
+        self._batch_btn.clicked.connect(self._open_batch_export_dialog)
         self._export_btn.clicked.connect(self._open_export_dialog)
 
         self._viewport.renderer_ready.connect(self._on_renderer_ready)
         self._viewport.file_dropped.connect(self.load_image_file)
         self._viewport.files_dropped.connect(self.load_morph_files)
         self._viewport.audio_file_dropped.connect(self.load_audio_file)
+        self._viewport.svg_file_dropped.connect(self.load_svg_logo)
         self._viewport.fps_updated.connect(lambda fps: self._fps_lbl.setText(f"  {fps:.0f} FPS  "))
         self._viewport.audio_levels_updated.connect(self._control_panel.update_audio_meters)
         self._viewport.morph_timeline_updated.connect(self._control_panel.update_morph_timeline)
+        self._viewport.tunnel_portal_picked.connect(self._on_tunnel_portal_picked)
+        self._viewport.tunnel_portal_info_updated.connect(self._control_panel.update_tunnel_portal_info)
         self._viewport.gl_error.connect(self._on_gl_error)
 
         self._control_panel.image_settings_changed.connect(self._on_image_settings_changed)
@@ -288,11 +314,17 @@ class MainWindow(QMainWindow):
         self._control_panel.morph_scrub_started.connect(self._on_morph_scrub_start)
         self._control_panel.morph_scrub_changed.connect(self._viewport.set_morph_manual_progress)
         self._control_panel.morph_scrub_finished.connect(self._on_morph_scrub_end)
+        self._control_panel.morph_item_selected.connect(self._viewport.jump_to_stage)
+        self._control_panel.tunnel_auto_sort_requested.connect(self._on_tunnel_auto_sort)
+        self._control_panel.tunnel_reset_portals_requested.connect(self._on_tunnel_reset_portals)
 
         self._control_panel.audio_load_requested.connect(self._open_audio_dialog)
         self._control_panel.audio_clear_requested.connect(self._clear_audio)
         self._control_panel.audio_mute_toggled.connect(self._on_audio_mute_toggled)
         self._control_panel.audio_sensitivity_changed.connect(self._viewport.set_audio_sensitivity)
+        self._control_panel.live_audio_toggled.connect(self._on_live_audio_toggled)
+        self._control_panel.live_audio_refresh_requested.connect(self._refresh_live_audio_sources)
+        self._control_panel.typo_overlay_changed.connect(self._on_typo_overlay_changed)
 
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence(Qt.Key.Key_Space), self, activated=self._play_btn.toggle)
@@ -342,7 +374,9 @@ class MainWindow(QMainWindow):
         self._current_image_path = resolved
         if not self._morph_paths:
             self._morph_paths = [resolved]
-            self._control_panel.set_morph_items([Path(p).name for p in self._morph_paths], 0)
+            self._control_panel.set_morph_items(
+                [Path(p).name for p in self._morph_paths], 0, max_items=self._active_multi_limit()
+            )
         self._trigger_image_processing(replay_intro=True)
 
     def _on_image_settings_changed(
@@ -439,6 +473,21 @@ class MainWindow(QMainWindow):
         effect = self._viewport.set_active_effect(effect_id)
         if effect is not None:
             self._control_panel.bind_effect(effect)
+            if effect_id in ("multi_morph", "seamless_zoom"):
+                self._control_panel.set_morph_items(
+                    [Path(p).name for p in self._morph_paths],
+                    max_items=self._active_multi_limit(),
+                )
+            can_render = (
+                (self._processed_image is not None)
+                or (not effect.requires_image())
+                or self._typo_overlay_cfg.enabled
+            )
+            self._empty_overlay.setVisible(not can_render)
+            self._export_btn.setEnabled(can_render)
+            self._control_panel.set_typo_overlay_config(
+                self._typo_overlay_cfg, active_effect_id=effect.effect_id
+            )
 
     def _on_aspect_changed(self) -> None:
         preset = self._aspect_combo.currentData()
@@ -505,6 +554,9 @@ class MainWindow(QMainWindow):
             intro_mode=self._viewport.intro_mode,
             auto_sway=self._viewport.auto_sway,
             code_overlay=self._viewport.code_overlay,
+            typo_overlay=(
+                self._typo_overlay_cfg.to_dict() if self._typo_overlay_cfg.enabled else None
+            ),
         )
         saved_path = self._preset_manager.save_preset(preset)
         self._refresh_presets(select_path=str(saved_path))
@@ -531,6 +583,12 @@ class MainWindow(QMainWindow):
             self._viewport.set_intro_mode(preset.intro_mode, replay=False)
         self._sway_btn.setChecked(preset.auto_sway)
         self._code_overlay_btn.setChecked(preset.code_overlay)
+        ov_cfg = TypographyOverlayConfig.from_dict(preset.typo_overlay)
+        self._typo_overlay_cfg = ov_cfg
+        self._typo_overlay_btn.blockSignals(True)
+        self._typo_overlay_btn.setChecked(ov_cfg.enabled)
+        self._typo_overlay_btn.blockSignals(False)
+        self._viewport.set_typo_overlay(ov_cfg)
 
         # 2. Efekti seç ve parametreleri yükle
         fx_idx = self._effect_combo.findData(preset.effect_id)
@@ -542,6 +600,14 @@ class MainWindow(QMainWindow):
             if effect is not None:
                 effect.import_params(preset.effect_params)
                 self._control_panel.bind_effect(effect)
+                self._control_panel.set_typo_overlay_config(ov_cfg, active_effect_id=effect.effect_id)
+                can_render = (
+                    (self._processed_image is not None)
+                    or (not effect.requires_image())
+                    or ov_cfg.enabled
+                )
+                self._empty_overlay.setVisible(not can_render)
+                self._export_btn.setEnabled(can_render)
                 self._viewport.update()
 
         # 3. Arka plan ve örnekleme ayarlarını uygula
@@ -563,13 +629,27 @@ class MainWindow(QMainWindow):
             self._status_msg.setText("Preset silindi.")
 
     def _open_export_dialog(self) -> None:
-        if self._processed_image is None or self._viewport.renderer is None:
+        if self._viewport.renderer is None:
             return
         effect = self._viewport.renderer.active_effect
+        if self._processed_image is None and effect.requires_image():
+            return
         rec_dur: Optional[float] = None
         morph_imgs: Optional[list[ProcessedImage]] = None
+        tunnel_imgs: Optional[list[ProcessedImage]] = None
+        tunnel_portals: Optional[dict[int, tuple[float, float]]] = None
         if isinstance(effect, MultiImageMorphEffect) and len(self._morph_images) >= 2:
-            morph_imgs = self._morph_images
+            morph_imgs = self._morph_images[:5]
+            rec_dur = effect.total_cycle_duration()
+        elif isinstance(effect, SeamlessZoomTunnelEffect):
+            tunnel_imgs = (
+                self._morph_images[:MAX_TUNNEL_IMAGES]
+                if len(self._morph_images) >= 2
+                else ([self._processed_image] if self._processed_image is not None else None)
+            )
+            tunnel_portals = effect.export_manual_portals()
+            rec_dur = effect.total_cycle_duration()
+        elif isinstance(effect, TypographyFXEffect):
             rec_dur = effect.total_cycle_duration()
         elif self._audio_track is not None:
             rec_dur = min(15.0, max(4.0, self._audio_track.duration))
@@ -585,7 +665,33 @@ class MainWindow(QMainWindow):
             intro_mode=self._viewport.intro_mode,
             code_overlay=self._viewport.code_overlay,
             morph_images=morph_imgs,
+            tunnel_images=tunnel_imgs,
+            tunnel_manual_portals=tunnel_portals,
             recommended_duration=rec_dur,
+            audio_track=self._audio_track,
+            audio_sensitivity=self._control_panel.current_audio_sensitivity(),
+            typo_overlay=self._typo_overlay_cfg.copy() if self._typo_overlay_cfg.enabled else None,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _open_batch_export_dialog(self) -> None:
+        if self._viewport.renderer is None:
+            return
+        effect = self._viewport.renderer.active_effect
+        dlg = BatchExportDialog(
+            preset_manager=self._preset_manager,
+            current_image=self._processed_image,
+            active_effect_id=effect.effect_id,
+            active_effect_params=effect.export_params(),
+            camera=self._viewport.get_camera_copy(),
+            aspect_preset=self._viewport.aspect_preset,
+            bg_mode=self._control_panel.current_bg_mode(),
+            brightness_threshold=self._control_panel.current_brightness_threshold(),
+            point_count=self._control_panel.current_point_count(),
+            intro_mode=self._viewport.intro_mode,
+            code_overlay=self._viewport.code_overlay,
+            typo_overlay=self._typo_overlay_cfg.copy(),
             audio_track=self._audio_track,
             audio_sensitivity=self._control_panel.current_audio_sensitivity(),
             parent=self,
@@ -593,21 +699,85 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     # ------------------------------------------------------------------
-    # Faz 3: Çoklu Geçiş (Morphing) Yönetimi
+    # Katman Kompozitörü (Üst Tipografi/Logo) & SVG Sürükle-Bırak
     # ------------------------------------------------------------------
+    def _on_typo_overlay_toggled(self, enabled: bool) -> None:
+        self._typo_overlay_cfg.enabled = bool(enabled)
+        active_id = str(self._effect_combo.currentData() or "")
+        self._control_panel.set_typo_overlay_config(
+            self._typo_overlay_cfg, active_effect_id=active_id
+        )
+        self._viewport.set_typo_overlay(self._typo_overlay_cfg)
+        if enabled:
+            self._empty_overlay.setVisible(False)
+            self._export_btn.setEnabled(True)
+            if active_id == "typography_fx":
+                self._status_msg.setText(
+                    "Katman Kompozitörü hazır — başka bir arka plan efektine geçince üst metin/logo katmanı görünür."
+                )
+            else:
+                self._status_msg.setText("Üst Metin / Logo katmanı aktif edildi (Export'a dahil).")
+        else:
+            self._status_msg.setText("Üst Metin / Logo katmanı kapatıldı.")
+
+    def _on_typo_overlay_changed(self, cfg: TypographyOverlayConfig) -> None:
+        self._typo_overlay_cfg = cfg.copy()
+        self._typo_overlay_cfg.enabled = self._typo_overlay_btn.isChecked()
+        self._viewport.set_typo_overlay(self._typo_overlay_cfg)
+
+    def load_svg_logo(self, path: str) -> None:
+        """Sürüklenip bırakılan .svg vektör logosunu doğrudan Typography FX içinde açar."""
+        resolved = str(Path(path).resolve())
+        if not Path(resolved).is_file():
+            return
+        fx_idx = self._effect_combo.findData("typography_fx")
+        if fx_idx >= 0:
+            self._effect_combo.setCurrentIndex(fx_idx)
+        if self._viewport.renderer is not None:
+            effect = self._viewport.renderer.active_effect
+            if isinstance(effect, TypographyFXEffect):
+                effect.set_param("logo_path", resolved)
+                effect.set_param("source_mode", "logo")
+                if str(effect.get_param("sub_mode", "")) == "text_morph":
+                    effect.set_param("sub_mode", "glass_chrome")
+                self._control_panel.bind_effect(effect)
+                self._empty_overlay.setVisible(False)
+                self._export_btn.setEnabled(True)
+                self._viewport.update()
+                self._status_msg.setText(
+                    f"SVG logo yüklendi: {Path(resolved).name} — 12 GPU stilini doğrudan uygulayabilirsiniz."
+                )
+
+    # ------------------------------------------------------------------
+    # Çoklu Görsel Yönetimi (Morph: 2–5, Seamless Zoom Tunnel: 2–10)
+    # ------------------------------------------------------------------
+    def _is_tunnel_active(self) -> bool:
+        return self._effect_combo.currentData() == "seamless_zoom"
+
+    def _active_multi_limit(self) -> int:
+        return MAX_TUNNEL_IMAGES if self._is_tunnel_active() else 5
+
     def _open_morph_add_dialog(self) -> None:
-        remaining = max(0, 5 - len(self._morph_paths))
+        max_items = self._active_multi_limit()
+        remaining = max(0, max_items - len(self._morph_paths))
         if remaining == 0:
-            QMessageBox.information(self, "Sınır", "Çoklu geçişte en fazla 5 görsel kullanılabilir.")
+            QMessageBox.information(
+                self, "Sınır", f"Bu efekte en fazla {max_items} görsel eklenebilir."
+            )
             return
         start_dir = (
             str(Path(self._current_image_path).parent)
             if self._current_image_path
             else str(Path.home())
         )
+        title = (
+            f"Zoom Tunnel İçin Fotoğraflar Seç (En fazla {max_items})"
+            if self._is_tunnel_active()
+            else "Morph İçin Görseller Seç (En fazla 5)"
+        )
         chosen, _ = QFileDialog.getOpenFileNames(
             self,
-            "Morph İçin Görseller Seç (En fazla 5)",
+            title,
             start_dir,
             "Görseller (*.jpg *.jpeg *.png *.webp);;Tüm Dosyalar (*)",
         )
@@ -616,19 +786,22 @@ class MainWindow(QMainWindow):
         valid = [str(Path(p).resolve()) for p in chosen if ImageProcessor.is_supported_file(p)]
         if not valid:
             return
-        self._morph_paths = (self._morph_paths + valid)[:5]
+        self._morph_paths = (self._morph_paths + valid)[:max_items]
         self._sync_morph_ui_and_process(replay_intro=True)
 
     def load_morph_files(self, paths: list[str]) -> None:
         valid = [str(Path(p).resolve()) for p in paths if ImageProcessor.is_supported_file(p)]
         if not valid:
             return
-        self._morph_paths = valid[:5]
+        if self._is_tunnel_active():
+            self._morph_paths = valid[:MAX_TUNNEL_IMAGES]
+        else:
+            self._morph_paths = valid[:5]
+            # Otomatik Çoklu Geçiş (Morphing) efektine geç
+            fx_idx = self._effect_combo.findData("multi_morph")
+            if fx_idx >= 0:
+                self._effect_combo.setCurrentIndex(fx_idx)
         self._current_image_path = self._morph_paths[0]
-        # Otomatik Çoklu Geçiş (Morphing) efektine geç
-        fx_idx = self._effect_combo.findData("multi_morph")
-        if fx_idx >= 0:
-            self._effect_combo.setCurrentIndex(fx_idx)
         self._sync_morph_ui_and_process(replay_intro=True)
 
     def _on_morph_remove(self, row: int) -> None:
@@ -649,7 +822,9 @@ class MainWindow(QMainWindow):
         self, replay_intro: bool, select_row: int = -1
     ) -> None:
         self._control_panel.set_morph_items(
-            [Path(p).name for p in self._morph_paths], selected_row=select_row
+            [Path(p).name for p in self._morph_paths],
+            selected_row=select_row,
+            max_items=self._active_multi_limit(),
         )
         if not self._morph_paths:
             self._morph_images.clear()
@@ -669,6 +844,7 @@ class MainWindow(QMainWindow):
             brightness_threshold=self._control_panel.current_brightness_threshold(),
             point_count=self._control_panel.current_point_count(),
             request_id=req_id,
+            label="Tünel görseli" if self._is_tunnel_active() else "Morph görseli",
             parent=self,
         )
         worker.status_changed.connect(
@@ -697,14 +873,79 @@ class MainWindow(QMainWindow):
         self._empty_overlay.setVisible(False)
         self._export_btn.setEnabled(True)
         self._viewport.set_processed_image(images[0], replay_intro=False)
-        self._viewport.set_morph_images(images, replay_intro=replay_intro)
+        self._viewport.set_morph_images(images[:5], replay_intro=replay_intro and not self._is_tunnel_active())
+        self._viewport.set_tunnel_images(
+            images[:MAX_TUNNEL_IMAGES], replay_intro=replay_intro and self._is_tunnel_active()
+        )
 
         pts_str = f"{images[0].point_count:,}".replace(",", ".")
+        if self._is_tunnel_active():
+            self._control_panel.set_status_text(
+                f"Zoom Tunnel hazır • {len(images)} fotoğraf • CIELAB portalları hesaplandı"
+            )
+            self._status_msg.setText(
+                f"Seamless Zoom Tunnel hazır: {len(images)} fotoğraf yüklendi ve akıllı portallar bulundu."
+            )
+        else:
+            self._control_panel.set_status_text(
+                f"Morph hazır • {len(images)} görsel • {pts_str} sabit parçacık"
+            )
+            self._status_msg.setText(
+                f"Çoklu Geçiş hazır: {len(images)} görsel yüklendi ({pts_str} parçacık)."
+            )
+
+    def _on_tunnel_auto_sort(self) -> None:
+        """Görselleri CIELAB renk uyumuna göre en yumuşak geçiş sırasına dizer."""
+        if len(self._morph_images) < 2 or len(self._morph_images) != len(self._morph_paths):
+            return
+        loop = True
+        old_portals: dict[int, tuple[float, float]] = {}
+        if self._viewport.renderer is not None:
+            tfx = self._viewport.renderer.effects.get("seamless_zoom")
+            if isinstance(tfx, SeamlessZoomTunnelEffect):
+                loop = bool(tfx.get_param("loop_tunnel", True))
+                old_portals = tfx.export_manual_portals()
+
+        order = auto_sort_images_by_cielab(self._morph_images, loop=loop)
+        self._morph_paths = [self._morph_paths[i] for i in order]
+        self._morph_images = [self._morph_images[i] for i in order]
+        self._current_image_path = self._morph_paths[0]
+        self._processed_image = self._morph_images[0]
+
+        # Manuel portal noktalarını yeni sıraya taşı
+        remapped_portals: dict[int, tuple[float, float]] = {}
+        for new_idx, old_idx in enumerate(order):
+            if old_idx in old_portals:
+                remapped_portals[new_idx] = old_portals[old_idx]
+
+        self._control_panel.set_morph_items(
+            [Path(p).name for p in self._morph_paths],
+            selected_row=0,
+            max_items=self._active_multi_limit(),
+        )
+        self._viewport.set_processed_image(self._morph_images[0], replay_intro=False)
+        self._viewport.set_morph_images(self._morph_images[:5], replay_intro=False)
+        self._viewport.set_tunnel_images(
+            self._morph_images[:MAX_TUNNEL_IMAGES],
+            replay_intro=True,
+            manual_portals=remapped_portals,
+        )
         self._control_panel.set_status_text(
-            f"Morph hazır • {len(images)} görsel • {pts_str} sabit parçacık"
+            f"CIELAB Auto-Sort tamamlandı • {len(self._morph_images)} fotoğraf sıralandı"
         )
         self._status_msg.setText(
-            f"Çoklu Geçiş hazır: {len(images)} görsel yüklendi ({pts_str} parçacık)."
+            "Renk Uyumuna Göre Sırala (Auto-Sort): CIELAB uzayında en akıcı geçiş sırası uygulandı."
+        )
+
+    def _on_tunnel_reset_portals(self) -> None:
+        self._viewport.reset_tunnel_manual_portals()
+        self._status_msg.setText("Tüm portal noktaları akıllı otomatik (CIELAB) konuma sıfırlandı.")
+
+    def _on_tunnel_portal_picked(self, stage_idx: int, u_img: float, v_img: float) -> None:
+        px = int(round(u_img * 100.0))
+        py = int(round((1.0 - v_img) * 100.0))
+        self._status_msg.setText(
+            f"Fotoğraf #{stage_idx + 1} manuel portal noktası ayarlandı: ({px}%, {py}%)"
         )
 
     def _on_morph_failed(self, err: str, req_id: int) -> None:
@@ -802,6 +1043,52 @@ class MainWindow(QMainWindow):
         self._status_msg.setText("Ses parçası kaldırıldı.")
 
     # ------------------------------------------------------------------
+    # Canlı Mikrofon / Sistem Sesi Reaktifliği
+    # ------------------------------------------------------------------
+    def _refresh_live_audio_sources(self) -> None:
+        self._live_audio_sources = discover_live_audio_sources()
+        self._control_panel.set_live_audio_sources(self._live_audio_sources)
+
+    def _on_live_audio_toggled(self, enabled: bool, source_id: str) -> None:
+        if not enabled:
+            self._live_audio.stop()
+            self._viewport.set_live_audio_provider(None)
+            self._control_panel.set_live_audio_active(False)
+            if self._audio_track is None:
+                self._control_panel.set_audio_info("Canlı ses durduruldu", loaded=False)
+            self._status_msg.setText("Canlı mikrofon / sistem sesi dinleme durduruldu.")
+            return
+
+        selected: Optional[LiveAudioSourceEntry] = None
+        for entry in self._live_audio_sources:
+            if entry.source_id == source_id:
+                selected = entry
+                break
+        if selected is None and self._live_audio_sources:
+            selected = self._live_audio_sources[0]
+        if selected is None:
+            self._control_panel.set_live_audio_active(False)
+            self._status_msg.setText("Canlı ses yakalamak için giriş cihazı bulunamadı.")
+            return
+
+        # Dosya çalınıyorsa çakışmaması için duraklat
+        if self._media_player is not None:
+            self._media_player.pause()
+
+        ok, msg = self._live_audio.start(selected)
+        if ok:
+            self._viewport.set_audio_sensitivity(self._control_panel.current_audio_sensitivity())
+            self._viewport.set_live_audio_provider(self._live_audio.sample_levels)
+            self._control_panel.set_live_audio_active(True)
+            self._control_panel.set_audio_info(msg, loaded=False)
+            self._status_msg.setText(f"{msg} — Tüm efektler canlı sese tepki veriyor.")
+        else:
+            self._viewport.set_live_audio_provider(None)
+            self._control_panel.set_live_audio_active(False)
+            self._control_panel.set_audio_info(msg, loaded=False)
+            self._status_msg.setText(msg)
+
+    # ------------------------------------------------------------------
     # Pencere Seviyesinde Sürükle-Bırak ve Güvenli Kapanış
     # ------------------------------------------------------------------
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
@@ -809,7 +1096,11 @@ class MainWindow(QMainWindow):
             for url in event.mimeData().urls():
                 if url.isLocalFile():
                     local = url.toLocalFile()
-                    if ImageProcessor.is_supported_file(local) or AudioAnalyzer.is_supported_audio(local):
+                    if (
+                        ImageProcessor.is_supported_file(local)
+                        or AudioAnalyzer.is_supported_audio(local)
+                        or local.lower().endswith(".svg")
+                    ):
                         event.acceptProposedAction()
                         return
         event.ignore()
@@ -818,26 +1109,32 @@ class MainWindow(QMainWindow):
         if event.mimeData().hasUrls():
             images: list[str] = []
             audios: list[str] = []
+            svgs: list[str] = []
             for url in event.mimeData().urls():
                 if not url.isLocalFile():
                     continue
                 local = url.toLocalFile()
-                if ImageProcessor.is_supported_file(local):
+                if local.lower().endswith(".svg"):
+                    svgs.append(local)
+                elif ImageProcessor.is_supported_file(local):
                     images.append(local)
                 elif AudioAnalyzer.is_supported_audio(local):
                     audios.append(local)
+            if svgs:
+                self.load_svg_logo(svgs[0])
             if audios:
                 self.load_audio_file(audios[0])
             if len(images) > 1:
                 self.load_morph_files(images)
             elif len(images) == 1:
                 self.load_image_file(images[0])
-            if images or audios:
+            if images or audios or svgs:
                 event.acceptProposedAction()
                 return
         event.ignore()
 
     def closeEvent(self, event) -> None:
+        self._live_audio.stop()
         if self._media_player is not None:
             self._media_player.stop()
         for worker in list(self._active_workers):

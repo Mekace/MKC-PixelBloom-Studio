@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "name": "03 • Shine Holografik Folyo",
+  "effect_id": "typography_fx",
+  "effect_params": {
+    "sub_mode": "holo_foil",
+    "source_mode": "text",
+    "text_content": "SHINE\nALTIN IŞIK",
+    "font_size": 300,
+    "bevel_depth": 1.25,
+    "light_speed": 0.95,
+    "grain_dust": 0.55,
+    "bloom_intensity": 0.54,
+    "bg_mode": "black"
+  },
+  "bg_mode": "brightness",
+  "brightness_threshold": 0.14,
+  "point_count": 65000,
+  "aspect_preset": "16:9 Yatay",
+  "intro_mode": 1,
+  "auto_sway": false,
+  "code_overlay": false
+}

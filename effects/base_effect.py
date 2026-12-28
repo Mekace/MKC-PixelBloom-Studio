@@ -63,6 +63,9 @@ class RenderState:
     audio_bass: float = 0.0
     audio_mid: float = 0.0
     audio_treble: float = 0.0
+    # 3B tünel / kamera yönelim bilgisi (mevcut efektler için isteğe bağlı)
+    camera_yaw: float = 0.0
+    camera_pitch: float = 0.0
 
 
 class BaseEffect(ABC):
@@ -134,6 +137,14 @@ class BaseEffect(ABC):
     def get_intro_duration(self) -> float:
         """Açılış (uIntro 0->1) animasyon süresini saniye cinsinden döndürür."""
         return float(self.params.get("intro_duration", 2.8))
+
+    def requires_image(self) -> bool:
+        """Efektin çalışması için yüklü bir kaynak görsel gerekip gerekmediğini döndürür."""
+        return True
+
+    def wants_transparent_background(self) -> bool:
+        """Şeffaf RGBA PNG çıktı modu aktifse True döndürür."""
+        return False
 
     @staticmethod
     def load_shader_source(filename: str) -> str:

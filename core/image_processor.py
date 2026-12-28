@@ -102,8 +102,8 @@ class ImageProcessor:
             rgb, orig_alpha = self._trim_screenshot_bars(rgb, orig_alpha)
 
         result = (rgb, orig_alpha, (orig_w, orig_h))
-        # Bellek şişmesini önlemek için önbelleği son 8 görselle sınırla
-        if len(self._source_cache) >= 8:
+        # Bellek şişmesini önlemek için önbelleği son 12 görselle sınırla (10 fotoğraflı tünel desteği)
+        if len(self._source_cache) >= 12:
             self._source_cache.pop(next(iter(self._source_cache)))
         self._source_cache[key] = result
         return result
@@ -656,7 +656,7 @@ class ImageProcessWorker(QThread):
 
 
 class MultiImageProcessWorker(QThread):
-    """Çoklu geçiş (2-5 görsel) için birden fazla görseli sabit parçacık sayısıyla arka planda işler."""
+    """Çoklu geçiş (Morph: 2-5, Zoom Tunnel: 2-10 görsel) için birden fazla görseli arka planda işler."""
 
     status_changed = Signal(str)
     completed = Signal(object, int)  # (list[ProcessedImage], request_id)
@@ -670,6 +670,7 @@ class MultiImageProcessWorker(QThread):
         brightness_threshold: float,
         point_count: int,
         request_id: int,
+        label: str = "Görsel",
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -679,6 +680,7 @@ class MultiImageProcessWorker(QThread):
         self._brightness_threshold = brightness_threshold
         self._point_count = point_count
         self._request_id = request_id
+        self._label = label
 
     def run(self) -> None:
         try:
@@ -686,7 +688,7 @@ class MultiImageProcessWorker(QThread):
             total = len(self._paths)
             for idx, path in enumerate(self._paths, start=1):
                 name = Path(path).name
-                self.status_changed.emit(f"Morph görseli işleniyor ({idx}/{total}): {name}...")
+                self.status_changed.emit(f"{self._label} işleniyor ({idx}/{total}): {name}...")
                 img = self._processor.process(
                     path=path,
                     bg_mode=self._bg_mode,
